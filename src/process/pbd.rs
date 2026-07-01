@@ -9,6 +9,7 @@ use crate::r#struct::pbd::Pbd;
 use std::collections::HashSet;
 use tracing::info;
 
+// Registers PBD layer image names.
 pub fn register_pbd_layer_image_names(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -80,6 +81,7 @@ pub fn register_pbd_layer_image_names(
     Ok(())
 }
 
+// Returns whether mounted PBD.
 fn is_mounted_pbd(
     mounted: MountedEntry,
     ctx: &mut RecoveryContext<'_>,
@@ -96,11 +98,13 @@ fn is_mounted_pbd(
     Ok(format::detect(&head) == FileType::Pbd)
 }
 
+// Handles PBD stem from archive path behavior.
 fn pbd_stem_from_archive_path(archive_path: &str) -> Option<String> {
     let normalized = normalize_archive_path(archive_path);
     normalized.strip_suffix(".pbd").map(ToOwned::to_owned)
 }
 
+// Handles PBD layer TLG candidates behavior.
 fn pbd_layer_tlg_candidates(
     pbd_stem: String,
     layers: &[crate::r#struct::pbd::PbdLayerImage],
@@ -114,10 +118,12 @@ fn pbd_layer_tlg_candidates(
     out
 }
 
+// Returns whether raw hash component.
 fn is_raw_hash_component(value: &str) -> bool {
     matches!(value.len(), 16 | 32 | 64) && value.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
+// Gets layer image name.
 fn get_layer_image_name(pbd_stem: &str, layer_id: &str) -> String {
     if is_tjs_positive_number(layer_id) {
         let stem = trim_unresolved_hash_dirs(pbd_stem);
@@ -127,6 +133,7 @@ fn get_layer_image_name(pbd_stem: &str, layer_id: &str) -> String {
     }
 }
 
+// Trims unresolved hash dirs.
 fn trim_unresolved_hash_dirs(path: &str) -> &str {
     let mut start = 0usize;
     for part in path.split('/') {
@@ -146,6 +153,7 @@ fn trim_unresolved_hash_dirs(path: &str) -> &str {
     if trimmed.is_empty() { path } else { trimmed }
 }
 
+// Ensures TLG extension.
 fn ensure_tlg_extension(path: &str) -> String {
     let normalized = normalize_archive_path(path);
     let leaf = normalized.rsplit('/').next().unwrap_or(normalized.as_str());
@@ -156,6 +164,7 @@ fn ensure_tlg_extension(path: &str) -> String {
     }
 }
 
+// Returns whether TJS positive number.
 fn is_tjs_positive_number(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some('1'..='9')) && chars.all(|ch| ch.is_ascii_digit())
@@ -167,6 +176,7 @@ mod tests {
     use crate::r#struct::pbd::{Endian, PbdCompression, PbdHeader, PbdValue};
 
     #[test]
+    // Handles PBD layer TLG candidates use layer image rule behavior.
     fn pbd_layer_tlg_candidates_use_layer_image_rule() {
         let pbd = Pbd {
             header: PbdHeader {
@@ -193,6 +203,7 @@ mod tests {
     }
 
     #[test]
+    // Handles non numeric layer id is used as image name behavior.
     fn non_numeric_layer_id_is_used_as_image_name() {
         assert_eq!(
             get_layer_image_name("fgimage/base/name", "fgimage/parts/custom"),

@@ -51,6 +51,7 @@ pub struct NameHashStats {
 }
 
 impl NameHashStats {
+    // Merges two summary values into one aggregate.
     pub fn merged(self, other: Self) -> Self {
         Self {
             strings: self.strings + other.strings,
@@ -75,6 +76,7 @@ pub struct RecoveryContext<'a> {
 }
 
 impl<'a> RecoveryContext<'a> {
+    // Creates a new value for this type.
     pub fn new(
         hash_domain: &'a str,
         output: &'a Path,
@@ -107,6 +109,7 @@ impl<'a> RecoveryContext<'a> {
     }
 }
 
+// Validates scheme.
 pub fn validate_scheme(scheme: &GameScheme) -> Result<(), Box<dyn std::error::Error>> {
     if scheme.variant != CryptVariant::HxCrypt || !scheme.is_supported_by_cx_decoder() {
         return Err(format!("{} is not a supported HxCrypt game", scheme.title).into());
@@ -114,6 +117,7 @@ pub fn validate_scheme(scheme: &GameScheme) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+// Collects XP3 paths.
 pub fn collect_xp3_paths(input: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     if input.is_file() {
         return Ok(vec![input.to_path_buf()]);
@@ -134,6 +138,7 @@ pub fn collect_xp3_paths(input: &Path) -> Result<Vec<PathBuf>, Box<dyn std::erro
     Ok(paths)
 }
 
+// Prepares output dir.
 pub fn prepare_output_dir(
     output: &Path,
     protected_paths: &[&Path],
@@ -174,6 +179,7 @@ pub fn prepare_output_dir(
     Ok(())
 }
 
+// Validates clear target.
 fn validate_clear_target(
     output: &Path,
     protected_paths: &[&Path],
@@ -204,6 +210,7 @@ fn validate_clear_target(
     Ok(())
 }
 
+// Handles mount archives behavior.
 pub fn mount_archives(
     paths: &[PathBuf],
     scheme: &GameScheme,
@@ -217,6 +224,7 @@ pub fn mount_archives(
     Ok(archives)
 }
 
+// Reads EXE startup.
 pub fn read_exe_startup(exe: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let map = FileMap::open(exe)?;
     let pe = PeFile::from_bytes(&map)?;
@@ -236,6 +244,7 @@ pub fn read_exe_startup(exe: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error
     Ok(startup)
 }
 
+// Recovers candidate.
 pub fn recover_candidate(
     candidate: &str,
     ctx: &mut RecoveryContext<'_>,
@@ -256,6 +265,7 @@ pub fn recover_candidate(
     read_mounted_entry(matches[0].clone(), candidate, ctx).map(Some)
 }
 
+// Recovers remaining entries.
 pub fn recover_remaining_entries(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<usize, Box<dyn std::error::Error>> {
@@ -310,6 +320,7 @@ pub fn recover_remaining_entries(
     Ok(recovered_count)
 }
 
+// Handles fallback archive path behavior.
 pub fn fallback_archive_path(
     mounted: &MountedEntry,
     ctx: &RecoveryContext<'_>,
@@ -344,6 +355,7 @@ pub fn fallback_archive_path(
     }
 }
 
+// Handles archive path has unresolved hash behavior.
 fn archive_path_has_unresolved_hash(path: &str) -> bool {
     normalize_archive_path(path)
         .split('/')
@@ -351,10 +363,12 @@ fn archive_path_has_unresolved_hash(path: &str) -> bool {
         .any(is_raw_hash_component)
 }
 
+// Returns whether raw hash component.
 fn is_raw_hash_component(value: &str) -> bool {
     matches!(value.len(), 16 | 32 | 64) && value.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
+// Reads mounted entry.
 pub fn read_mounted_entry(
     mounted: MountedEntry,
     archive_path: &str,
@@ -381,6 +395,7 @@ pub fn read_mounted_entry(
     })
 }
 
+// Writes recovered file silent.
 fn write_recovered_file_silent(
     recovered: &RecoveredFile,
     ctx: &mut RecoveryContext<'_>,
@@ -407,6 +422,7 @@ fn write_recovered_file_silent(
     Ok(())
 }
 
+// Cleans name token.
 fn clean_name_token(token: &str) -> Option<String> {
     let mut token = token
         .trim()
@@ -440,6 +456,7 @@ fn clean_name_token(token: &str) -> Option<String> {
     }
 }
 
+// Checks whether data looks like storage dir.
 fn looks_like_storage_dir(path: &str) -> bool {
     let first = path.split('/').next().unwrap_or_default();
     DEFAULT_ARCHIVE_DIRS
@@ -447,6 +464,7 @@ fn looks_like_storage_dir(path: &str) -> bool {
         .any(|base| first.eq_ignore_ascii_case(base))
 }
 
+// Returns whether file extension.
 fn has_file_extension(file: &str) -> bool {
     let Some(dot) = file.rfind('.') else {
         return false;
@@ -454,6 +472,7 @@ fn has_file_extension(file: &str) -> bool {
     dot != 0 && dot + 1 < file.len()
 }
 
+// Checks whether data looks like resource stem.
 fn looks_like_resource_stem(leaf: &str) -> bool {
     if leaf.len() < 2 || leaf.len() > 80 {
         return false;
@@ -462,6 +481,7 @@ fn looks_like_resource_stem(leaf: &str) -> bool {
         .all(|ch| ch == '_' || ch == '-' || ch.is_ascii_alphanumeric() || !ch.is_ascii())
 }
 
+// Handles file name variants behavior.
 fn file_name_variants(stem: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(KNOWN_FILE_EXTENSIONS.len() + 1);
     push_unique_candidate(&mut out, stem.to_owned());
@@ -479,6 +499,7 @@ struct NameHashRecord {
 }
 
 impl NameHashRecord {
+    // Handles directory behavior.
     fn directory(dir: &str) -> Self {
         let dir = normalize_archive_dir(dir);
         Self {
@@ -488,6 +509,7 @@ impl NameHashRecord {
         }
     }
 
+    // Handles file behavior.
     fn file(dir: &str, file: &str) -> Option<Self> {
         let dir = if dir.trim().is_empty() {
             String::new()
@@ -511,6 +533,7 @@ impl NameHashRecord {
     }
 }
 
+// Registers known dir.
 fn register_known_dir(ctx: &mut RecoveryContext<'_>, dir: &str) {
     let dir = if dir.trim().is_empty() {
         String::new()
@@ -521,6 +544,7 @@ fn register_known_dir(ctx: &mut RecoveryContext<'_>, dir: &str) {
     ctx.known_dirs.entry(digest).or_insert(dir);
 }
 
+// Registers known file.
 fn register_known_file(ctx: &mut RecoveryContext<'_>, file: &str) {
     let file = normalize_file_name(file);
     if file.is_empty() || file.contains('/') {
@@ -530,6 +554,7 @@ fn register_known_file(ctx: &mut RecoveryContext<'_>, file: &str) {
     ctx.known_files.entry(digest).or_insert(file);
 }
 
+// Registers name hints parallel.
 pub fn register_name_hints_parallel<I, S>(
     ctx: &mut RecoveryContext<'_>,
     hints: I,
@@ -622,6 +647,7 @@ where
     Ok(stats)
 }
 
+// Handles log name stage summary behavior.
 pub fn log_name_stage_summary(stage: &str, target_files: usize, hash_stats: NameHashStats) {
     info!(
         stage,
@@ -633,12 +659,14 @@ pub fn log_name_stage_summary(stage: &str, target_files: usize, hash_stats: Name
     );
 }
 
+// Appends unique candidate.
 pub fn push_unique_candidate(out: &mut Vec<String>, candidate: String) {
     if !candidate.is_empty() && !out.iter().any(|item| item == &candidate) {
         out.push(candidate);
     }
 }
 
+// Registers name hint.
 pub fn register_name_hint(ctx: &mut RecoveryContext<'_>, raw: &str) {
     for record in name_hash_records(raw) {
         register_known_dir(ctx, &record.dir);
@@ -648,6 +676,7 @@ pub fn register_name_hint(ctx: &mut RecoveryContext<'_>, raw: &str) {
     }
 }
 
+// Handles name hash records behavior.
 fn name_hash_records(raw: &str) -> Vec<NameHashRecord> {
     let mut out = Vec::new();
     let Some(path) = clean_name_token(raw) else {
@@ -702,12 +731,14 @@ fn name_hash_records(raw: &str) -> Vec<NameHashRecord> {
     out
 }
 
+// Appends unique record.
 fn push_unique_record(out: &mut Vec<NameHashRecord>, record: NameHashRecord) {
     if !out.iter().any(|item| item == &record) {
         out.push(record);
     }
 }
 
+// Normalizes archive path.
 pub fn normalize_archive_path(path: &str) -> String {
     let mut out = Vec::new();
     for comp in path.trim().replace('\\', "/").split('/') {
@@ -722,6 +753,7 @@ pub fn normalize_archive_path(path: &str) -> String {
     out.join("/")
 }
 
+// Builds hash index.
 fn build_hash_index(archives: &[Xp3Archive]) -> HashMap<(Vec<u8>, Vec<u8>), Vec<MountedEntry>> {
     let mut index = HashMap::new();
     for (archive_index, archive) in archives.iter().enumerate() {
@@ -740,6 +772,7 @@ fn build_hash_index(archives: &[Xp3Archive]) -> HashMap<(Vec<u8>, Vec<u8>), Vec<
     index
 }
 
+// Registers default dirs.
 fn register_default_dirs(out: &mut HashMap<Vec<u8>, String>, hash_domain: &str) {
     register_dir_name(out, hash_domain, "");
     register_dir_name(out, hash_domain, "data/");
@@ -748,6 +781,7 @@ fn register_default_dirs(out: &mut HashMap<Vec<u8>, String>, hash_domain: &str) 
     }
 }
 
+// Registers dir name.
 fn register_dir_name(out: &mut HashMap<Vec<u8>, String>, hash_domain: &str, dir: &str) {
     let dir = if dir.trim().is_empty() {
         String::new()
@@ -772,6 +806,7 @@ const DEFAULT_ARCHIVE_DIRS: &[&str] = &[
     "fgimage2",
 ];
 
+// Handles archive sort key behavior.
 fn archive_sort_key(path: &Path) -> (u8, String) {
     let name = archive_name(path).to_lowercase();
     let priority = if name == "data.xp3" {
@@ -784,12 +819,14 @@ fn archive_sort_key(path: &Path) -> (u8, String) {
     (priority, name)
 }
 
+// Handles output path behavior.
 fn output_path(out_dir: &Path, archive_name: &str, archive_path: &str) -> PathBuf {
     out_dir
         .join(sanitize(archive_name))
         .join(sanitize(&normalize_archive_path(archive_path)))
 }
 
+// Handles split archive path behavior.
 fn split_archive_path(path: &str) -> Result<(String, String), Box<dyn std::error::Error>> {
     let normalized = normalize_archive_path(path);
     if normalized.is_empty() {
@@ -804,6 +841,7 @@ fn split_archive_path(path: &str) -> Result<(String, String), Box<dyn std::error
     Ok((format!("{dir}/"), file.to_owned()))
 }
 
+// Normalizes archive dir.
 fn normalize_archive_dir(path: &str) -> String {
     let normalized = normalize_archive_path(path);
     if normalized.is_empty() {
@@ -813,6 +851,7 @@ fn normalize_archive_dir(path: &str) -> String {
     }
 }
 
+// Normalizes file name.
 fn normalize_file_name(file: &str) -> String {
     file.trim()
         .replace('\\', "/")
@@ -822,6 +861,7 @@ fn normalize_file_name(file: &str) -> String {
         .to_lowercase()
 }
 
+// Handles archive name behavior.
 pub fn archive_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -829,6 +869,7 @@ pub fn archive_name(path: &Path) -> String {
         .to_owned()
 }
 
+// Handles mounted archive path behavior.
 pub fn mounted_archive_path(mounted: &MountedEntry, archives: &[Xp3Archive]) -> Option<String> {
     let entry = archives
         .get(mounted.archive_index)?
@@ -837,6 +878,7 @@ pub fn mounted_archive_path(mounted: &MountedEntry, archives: &[Xp3Archive]) -> 
     Some(entry_archive_path(entry))
 }
 
+// Handles entry archive path behavior.
 pub fn entry_archive_path(entry: &Xp3Entry) -> String {
     if let Some(hx) = entry.hx_info.as_ref() {
         return format!("{}/{}", hex_upper(&hx.path_hash), hex_upper(&hx.file_hash));
@@ -844,6 +886,7 @@ pub fn entry_archive_path(entry: &Xp3Entry) -> String {
     normalize_archive_path(&entry.name)
 }
 
+// Formats bytes as uppercase hexadecimal text.
 fn hex_upper(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len() * 2);
     for byte in data {
@@ -853,6 +896,7 @@ fn hex_upper(data: &[u8]) -> String {
     out
 }
 
+// Creates an invalid-data I/O error with the provided message.
 fn invalid(msg: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, msg)
 }
@@ -863,10 +907,12 @@ pub struct HxEntryCipher<'a> {
 }
 
 impl Xp3Cipher for HxEntryCipher<'_> {
+    // Returns whether encrypted.
     fn is_encrypted(&self, entry: &Xp3Entry) -> bool {
         entry.hx_info.is_some()
     }
 
+    // Decrypts entry.
     fn decrypt_entry(
         &mut self,
         entry: &Xp3Entry,
@@ -891,6 +937,7 @@ impl Xp3Cipher for HxEntryCipher<'_> {
         Ok(())
     }
 
+    // Handles decrypt behavior.
     fn decrypt(&mut self, _hash: u32, _offset: u64, _data: &mut [u8]) -> std::io::Result<()> {
         Ok(())
     }
@@ -902,6 +949,7 @@ mod tests {
     use crate::crypto::cx_hash::{file_hash, path_hash};
 
     #[test]
+    // Handles explicit trailing slash name hint registers directory behavior.
     fn explicit_trailing_slash_name_hint_registers_directory() {
         let records = name_hash_records("共通_メルヴィ/");
         assert_eq!(
@@ -919,6 +967,7 @@ mod tests {
     }
 
     #[test]
+    // Handles stem hint expands to matching records behavior.
     fn stem_hint_expands_to_matching_records() {
         let records = name_hash_records("global");
         assert!(records.iter().any(|record| {
@@ -950,6 +999,7 @@ mod tests {
     }
 
     #[test]
+    // Prepares output dir clears existing contents.
     fn prepare_output_dir_clears_existing_contents() {
         let root = unique_temp_dir("clear-output");
         let output = root.join("out");
@@ -966,6 +1016,7 @@ mod tests {
     }
 
     #[test]
+    // Prepares output dir rejects protected path.
     fn prepare_output_dir_rejects_protected_path() {
         let root = unique_temp_dir("protected-output");
         let err = prepare_output_dir(&root, &[&root]).unwrap_err();
@@ -976,6 +1027,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // Handles hex to 8 behavior.
     fn hex_to_8(hex: &str) -> [u8; 8] {
         let mut out = [0u8; 8];
         for index in 0..8 {
@@ -984,6 +1036,7 @@ mod tests {
         out
     }
 
+    // Handles unique temp dir behavior.
     fn unique_temp_dir(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("cxdec-tools-{name}-{}", std::process::id()));
         if path.exists() {

@@ -50,6 +50,7 @@ pub struct PsbError {
 type Result<T> = std::result::Result<T, PsbError>;
 
 impl Psb {
+    // Handles parse behavior.
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut reader = Reader::new(data);
         let header = PsbHeader::read(&mut reader)?;
@@ -87,12 +88,14 @@ impl Psb {
         })
     }
 
+    // Handles constant strings behavior.
     pub fn constant_strings(&self) -> impl Iterator<Item = &String> {
         self.names.iter().chain(self.strings.iter())
     }
 }
 
 impl PsbHeader {
+    // Handles read behavior.
     fn read(reader: &mut Reader<'_>) -> Result<Self> {
         let signature = reader.read_bytes(4)?;
         if !signature.starts_with(b"PSB") {
@@ -141,6 +144,7 @@ impl PsbHeader {
         Ok(header)
     }
 
+    // Returns whether header encrypted.
     fn is_header_encrypted(&self, file_len: usize) -> bool {
         self.header_length > 72
             || self.offset_names == 0
@@ -159,6 +163,7 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
+    // Handles unpack behavior.
     fn unpack(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
         let type_byte = reader.read_u8()?;
         match type_byte {
@@ -193,6 +198,7 @@ impl Parser<'_> {
         }
     }
 
+    // Loads object.
     fn load_object(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
         let name_count_type = reader.read_u8()?;
         let names = reader.read_array(array_size_from_type(name_count_type)?)?;
@@ -216,6 +222,7 @@ impl Parser<'_> {
         Ok(PsbValue::Object(object))
     }
 
+    // Loads object v1.
     fn load_object_v1(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
         let offset_count_type = reader.read_u8()?;
         let offsets = reader.read_array(array_size_from_type(offset_count_type)?)?;
@@ -239,6 +246,7 @@ impl Parser<'_> {
         Ok(PsbValue::Object(object))
     }
 
+    // Loads list.
     fn load_list(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
         let offset_count_type = reader.read_u8()?;
         let offsets = reader.read_array(array_size_from_type(offset_count_type)?)?;
@@ -253,6 +261,7 @@ impl Parser<'_> {
         Ok(PsbValue::List(values))
     }
 
+    // Loads string.
     fn load_string(&self, index: u32) -> Result<String> {
         self.strings
             .get(index as usize)
@@ -267,10 +276,12 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    // Creates a new value for this type.
     fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
 
+    // Handles new at behavior.
     fn new_at(data: &'a [u8], pos: usize) -> Result<Self> {
         if pos > data.len() {
             return Err(PsbError::new(format!("offset out of range: 0x{pos:X}")));
@@ -278,28 +289,34 @@ impl<'a> Reader<'a> {
         Ok(Self { data, pos })
     }
 
+    // Handles len behavior.
     fn len(&self) -> usize {
         self.data.len()
     }
 
+    // Handles position behavior.
     fn position(&self) -> usize {
         self.pos
     }
 
+    // Reads u8.
     fn read_u8(&mut self) -> Result<u8> {
         Ok(self.read_bytes(1)?[0])
     }
 
+    // Reads u16.
     fn read_u16(&mut self) -> Result<u16> {
         let bytes = self.read_bytes(2)?;
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
+    // Reads u32.
     fn read_u32(&mut self) -> Result<u32> {
         let bytes = self.read_bytes(4)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
+    // Reads u64.
     fn read_u64(&mut self) -> Result<u64> {
         let bytes = self.read_bytes(8)?;
         Ok(u64::from_le_bytes([
@@ -307,6 +324,7 @@ impl<'a> Reader<'a> {
         ]))
     }
 
+    // Reads bytes.
     fn read_bytes(&mut self, len: usize) -> Result<&'a [u8]> {
         let end = checked_add(self.pos, len)?;
         if end > self.data.len() {
@@ -320,6 +338,7 @@ impl<'a> Reader<'a> {
         Ok(bytes)
     }
 
+    // Reads compact u32.
     fn read_compact_u32(&mut self, size: u8) -> Result<u32> {
         if size > 4 {
             return Err(PsbError::new(format!("invalid compact u32 size: {size}")));
@@ -328,6 +347,7 @@ impl<'a> Reader<'a> {
         Ok(unzip_u32(bytes))
     }
 
+    // Reads signed compact.
     fn read_signed_compact(&mut self, size: u8) -> Result<i64> {
         if size > 8 {
             return Err(PsbError::new(format!(
@@ -338,11 +358,13 @@ impl<'a> Reader<'a> {
         Ok(unzip_i64(bytes))
     }
 
+    // Reads typed array.
     fn read_typed_array(&mut self) -> Result<Vec<u32>> {
         let type_byte = self.read_u8()?;
         self.read_array(array_size_from_type(type_byte)?)
     }
 
+    // Reads array.
     fn read_array(&mut self, count_size: u8) -> Result<Vec<u32>> {
         if count_size > 8 {
             return Err(PsbError::new(format!(
@@ -380,11 +402,13 @@ impl<'a> Reader<'a> {
     }
 }
 
+// Reads array at.
 fn read_array_at(data: &[u8], offset: u32) -> Result<Vec<u32>> {
     let mut reader = Reader::new_at(data, offset as usize)?;
     reader.read_typed_array()
 }
 
+// Loads strings.
 fn load_strings(data: &[u8], header: &PsbHeader, offsets: &[u32]) -> Result<Vec<String>> {
     let mut strings = Vec::with_capacity(offsets.len());
     for offset in offsets {
@@ -394,6 +418,7 @@ fn load_strings(data: &[u8], header: &PsbHeader, offsets: &[u32]) -> Result<Vec<
     Ok(strings)
 }
 
+// Loads trie names.
 fn load_trie_names(
     charset: &[u32],
     names_data: &[u32],
@@ -428,6 +453,7 @@ fn load_trie_names(
     Ok(names)
 }
 
+// Loads v1 names.
 fn load_v1_names(data: &[u8], header: &PsbHeader, name_indexes: &[u32]) -> Result<Vec<String>> {
     let mut names = Vec::with_capacity(name_indexes.len());
     for offset in name_indexes {
@@ -437,6 +463,7 @@ fn load_v1_names(data: &[u8], header: &PsbHeader, name_indexes: &[u32]) -> Resul
     Ok(names)
 }
 
+// Reads zero string.
 fn read_zero_string(data: &[u8], start: usize) -> Result<String> {
     if start >= data.len() {
         return Err(PsbError::new(format!(
@@ -451,6 +478,7 @@ fn read_zero_string(data: &[u8], start: usize) -> Result<String> {
     Ok(String::from_utf8_lossy(&data[start..end]).into_owned())
 }
 
+// Handles array size from type behavior.
 fn array_size_from_type(type_byte: u8) -> Result<u8> {
     if !(0x0d..=0x14).contains(&type_byte) {
         return Err(PsbError::new(format!(
@@ -460,6 +488,7 @@ fn array_size_from_type(type_byte: u8) -> Result<u8> {
     Ok(type_byte - 0x0d + 1)
 }
 
+// Expands compact integer bytes into u32.
 fn unzip_u32(bytes: &[u8]) -> u32 {
     let mut out = [0u8; 4];
     let len = bytes.len().min(4);
@@ -467,6 +496,7 @@ fn unzip_u32(bytes: &[u8]) -> u32 {
     u32::from_le_bytes(out)
 }
 
+// Expands compact integer bytes into u64.
 fn unzip_u64(bytes: &[u8]) -> u64 {
     let mut out = [0u8; 8];
     let len = bytes.len().min(8);
@@ -474,6 +504,7 @@ fn unzip_u64(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(out)
 }
 
+// Expands compact integer bytes into i64.
 fn unzip_i64(bytes: &[u8]) -> i64 {
     let mut out = if bytes.last().is_some_and(|byte| byte & 0x80 != 0) {
         [0xff; 8]
@@ -485,17 +516,20 @@ fn unzip_i64(bytes: &[u8]) -> i64 {
     i64::from_le_bytes(out)
 }
 
+// Performs checked arithmetic for add.
 fn checked_add(left: usize, right: usize) -> Result<usize> {
     left.checked_add(right)
         .ok_or_else(|| PsbError::new("offset overflow"))
 }
 
+// Performs checked arithmetic for mul.
 fn checked_mul(left: usize, right: usize) -> Result<usize> {
     left.checked_mul(right)
         .ok_or_else(|| PsbError::new("length overflow"))
 }
 
 impl PsbError {
+    // Creates a new value for this type.
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -504,6 +538,7 @@ impl PsbError {
 }
 
 impl std::fmt::Display for PsbError {
+    // Formats this value for human-readable output.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }

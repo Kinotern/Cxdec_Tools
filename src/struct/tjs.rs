@@ -10,10 +10,12 @@ pub struct TjsError {
 pub type Result<T> = std::result::Result<T, TjsError>;
 
 pub trait Context<T> {
+    // Handles context behavior.
     fn context(self, message: impl Into<String>) -> Result<T>;
 }
 
 impl TjsError {
+    // Creates a new value for this type.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -22,6 +24,7 @@ impl TjsError {
 }
 
 impl fmt::Display for TjsError {
+    // Formats this value for human-readable output.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
     }
@@ -30,6 +33,7 @@ impl fmt::Display for TjsError {
 impl std::error::Error for TjsError {}
 
 impl From<std::io::Error> for TjsError {
+    // Converts the source value into this type.
     fn from(value: std::io::Error) -> Self {
         Self::new(value.to_string())
     }
@@ -39,6 +43,7 @@ impl<T, E> Context<T> for std::result::Result<T, E>
 where
     E: fmt::Display,
 {
+    // Handles context behavior.
     fn context(self, message: impl Into<String>) -> Result<T> {
         self.map_err(|err| TjsError::new(format!("{}: {err}", message.into())))
     }
@@ -52,6 +57,7 @@ pub struct Tjs2File {
 }
 
 impl Tjs2File {
+    // Handles string constants behavior.
     pub fn string_constants(&self) -> &[String] {
         &self.const_pools.strings
     }
@@ -138,6 +144,7 @@ const TYPE_INTEGER: i16 = 8;
 const TYPE_LONG: i16 = 9;
 const TYPE_INTER_GENERATOR: i16 = 10;
 
+// Loads tjs2 bytecode.
 pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
     if buf.len() < 12 {
         bail!("bytecode too small: {} bytes", buf.len());
@@ -244,6 +251,7 @@ pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
     })
 }
 
+// Reads data area.
 fn read_data_area(payload: &[u8]) -> Result<ConstPools> {
     let mut r = Reader::new(payload);
     let mut pools = ConstPools::default();
@@ -337,6 +345,7 @@ fn read_data_area(payload: &[u8]) -> Result<ConstPools> {
     Ok(pools)
 }
 
+// Reads objects.
 fn read_objects(payload: &[u8], pools: &ConstPools) -> Result<(i32, Vec<Tjs2Object>)> {
     let mut r = Reader::new(payload);
 
@@ -498,6 +507,7 @@ fn read_objects(payload: &[u8], pools: &ConstPools) -> Result<(i32, Vec<Tjs2Obje
     Ok((toplevel, objects))
 }
 
+// Handles u32 to 4cc behavior.
 fn u32_to_4cc(x: u32) -> [u8; 4] {
     [
         (x & 0xff) as u8,
@@ -513,16 +523,20 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    // Creates a new value for this type.
     fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
     }
+    // Handles pos behavior.
     fn pos(&self) -> usize {
         self.pos
     }
+    // Sets pos.
     fn set_pos(&mut self, pos: usize) {
         self.pos = pos;
     }
 
+    // Reads bytes.
     fn read_bytes(&mut self, n: usize) -> Result<&'a [u8]> {
         let end = self
             .pos
@@ -536,32 +550,39 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
+    // Reads u16 le.
     fn read_u16_le(&mut self) -> Result<u16> {
         let b = self.read_bytes(2)?;
         Ok(u16::from_le_bytes([b[0], b[1]]))
     }
+    // Reads i16 le.
     fn read_i16_le(&mut self) -> Result<i16> {
         Ok(self.read_u16_le()? as i16)
     }
 
+    // Reads u32 le.
     fn read_u32_le(&mut self) -> Result<u32> {
         let b = self.read_bytes(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
+    // Reads i32 le.
     fn read_i32_le(&mut self) -> Result<i32> {
         Ok(self.read_u32_le()? as i32)
     }
 
+    // Reads u64 le.
     fn read_u64_le(&mut self) -> Result<u64> {
         let b = self.read_bytes(8)?;
         Ok(u64::from_le_bytes([
             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
         ]))
     }
+    // Reads i64 le.
     fn read_i64_le(&mut self) -> Result<i64> {
         Ok(self.read_u64_le()? as i64)
     }
 
+    // Handles align4 behavior.
     fn align4(&mut self) -> Result<()> {
         let rem = self.pos & 3;
         if rem != 0 {

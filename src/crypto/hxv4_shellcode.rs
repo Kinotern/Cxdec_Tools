@@ -111,12 +111,14 @@ struct Context {
 }
 
 impl From<std::io::Error> for CxError {
+    // Converts the source value into this type.
     fn from(value: std::io::Error) -> Self {
         CxError::Io(value)
     }
 }
 
 impl std::fmt::Display for CxError {
+    // Formats this value for human-readable output.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CxError::Io(e) => write!(f, "{e}"),
@@ -128,6 +130,7 @@ impl std::fmt::Display for CxError {
 impl std::error::Error for CxError {}
 
 impl CxScheme {
+    // Handles base behavior.
     pub fn base(mask: u32, offset: u32, control_block: Vec<u32>) -> Self {
         CxScheme {
             mask,
@@ -142,16 +145,19 @@ impl CxScheme {
         }
     }
 
+    // Handles with TPM behavior.
     pub fn with_tpm(mut self, name: impl Into<String>) -> Self {
         self.tpm_file_name = Some(name.into());
         self
     }
 
+    // Handles with nana random seed behavior.
     pub fn with_nana_random_seed(mut self, seed: u32) -> Self {
         self.nana_random_seed = Some(seed);
         self
     }
 
+    // Handles with HX random type behavior.
     pub fn with_hx_random_type(mut self, random_type: i32) -> Self {
         self.hx_random_type = Some(random_type);
         self
@@ -159,6 +165,7 @@ impl CxScheme {
 }
 
 impl CxEncryption {
+    // Creates a new value for this type.
     pub fn new(mut scheme: CxScheme, archive_dir: Option<&Path>) -> Result<Self, CxError> {
         let control_block = match scheme.control_block.take() {
             Some(block) => block,
@@ -189,30 +196,37 @@ impl CxEncryption {
         })
     }
 
+    // Handles decrypt behavior.
     pub fn decrypt(&mut self, hash: u32, offset: u64, buffer: &mut [u8]) -> Result<(), CxError> {
         self.cx_decrypt_core(hash, offset, buffer)
     }
 
+    // Handles encrypt behavior.
     pub fn encrypt(&mut self, hash: u32, offset: u64, buffer: &mut [u8]) -> Result<(), CxError> {
         self.cx_decrypt_core(hash, offset, buffer)
     }
 
+    // Derives pair.
     pub fn derive_pair(&mut self, hash: u32) -> Result<(u32, u32), CxError> {
         self.execute_xcode(hash)
     }
 
+    // Handles mask behavior.
     pub fn mask(&self) -> u32 {
         self.mask
     }
 
+    // Handles offset behavior.
     pub fn offset(&self) -> u32 {
         self.offset
     }
 
+    // Gets base offset.
     fn get_base_offset(&self, hash: u32) -> u32 {
         (hash & self.mask).wrapping_add(self.offset)
     }
 
+    // Handles CX decrypt core behavior.
     fn cx_decrypt_core(
         &mut self,
         hash: u32,
@@ -233,6 +247,7 @@ impl CxEncryption {
         Ok(())
     }
 
+    // Handles decode behavior.
     fn decode(&mut self, key: u32, offset: u64, buffer: &mut [u8]) -> Result<(), CxError> {
         let (ret1, ret2) = self.execute_xcode(key)?;
         let key1 = (ret2 >> 16) as u64;
@@ -257,6 +272,7 @@ impl CxEncryption {
         Ok(())
     }
 
+    // Executes xcode.
     fn execute_xcode(&mut self, hash: u32) -> Result<(u32, u32), CxError> {
         let seed = (hash & 0x7f) as usize;
         if self.program_list[seed].is_none() {
@@ -269,6 +285,7 @@ impl CxEncryption {
         Ok((ret1, ret2))
     }
 
+    // Generates program.
     fn generate_program(&self, seed: u32) -> Result<CxProgram, CxError> {
         let mut program = CxProgram::new(
             seed,
@@ -285,6 +302,7 @@ impl CxEncryption {
         Err(CxError::Program("overly large CX bytecode"))
     }
 
+    // Emits code.
     fn emit_code(&self, program: &mut CxProgram, stage: i32) -> bool {
         program.emit_nop(5)
             && program.emit(CxByteCode::MovEdiArg, 4)
@@ -293,6 +311,7 @@ impl CxEncryption {
             && program.emit(CxByteCode::Retn, 1)
     }
 
+    // Emits body.
     fn emit_body(&self, program: &mut CxProgram, stage: i32) -> bool {
         if stage == 1 {
             return self.emit_prolog(program);
@@ -320,6 +339,7 @@ impl CxEncryption {
         self.emit_odd_branch(program) && program.emit(CxByteCode::PopEbx, 1)
     }
 
+    // Emits body2.
     fn emit_body2(&self, program: &mut CxProgram, stage: i32) -> bool {
         if stage == 1 {
             return self.emit_prolog(program);
@@ -332,6 +352,7 @@ impl CxEncryption {
         rc && self.emit_even_branch(program)
     }
 
+    // Emits prolog.
     fn emit_prolog(&self, program: &mut CxProgram) -> bool {
         match self.prolog_order[(program.get_random() % 3) as usize] {
             2 => {
@@ -349,6 +370,7 @@ impl CxEncryption {
         }
     }
 
+    // Emits even branch.
     fn emit_even_branch(&self, program: &mut CxProgram) -> bool {
         match self.even_branch_order[(program.get_random() & 7) as usize] {
             0 => program.emit(CxByteCode::NotEax, 2),
@@ -386,6 +408,7 @@ impl CxEncryption {
         }
     }
 
+    // Emits odd branch.
     fn emit_odd_branch(&self, program: &mut CxProgram) -> bool {
         match self.odd_branch_order[(program.get_random() % 6) as usize] {
             0 => {
@@ -412,10 +435,12 @@ impl CxEncryption {
 }
 
 impl crate::r#struct::xp3::Xp3Cipher for CxEncryption {
+    // Returns whether encrypted.
     fn is_encrypted(&self, entry: &crate::r#struct::xp3::Xp3Entry) -> bool {
         entry.is_encrypted
     }
 
+    // Handles decrypt behavior.
     fn decrypt(&mut self, hash: u32, offset: u64, data: &mut [u8]) -> std::io::Result<()> {
         self.decrypt(hash, offset, data)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
@@ -423,6 +448,7 @@ impl crate::r#struct::xp3::Xp3Cipher for CxEncryption {
 }
 
 impl CxProgram {
+    // Creates a new value for this type.
     fn new(
         seed: u32,
         nana_random_seed: Option<u32>,
@@ -437,6 +463,7 @@ impl CxProgram {
         }
     }
 
+    // Handles execute behavior.
     fn execute(&self, hash: u32) -> Result<u32, CxError> {
         let mut context = Context::default();
         let mut immed = 0u32;
@@ -521,11 +548,13 @@ impl CxProgram {
         Err(CxError::Program("CX program without return"))
     }
 
+    // Handles clear behavior.
     fn clear(&mut self) {
         self.length = 0;
         self.code.clear();
     }
 
+    // Emits nop.
     fn emit_nop(&mut self, count: usize) -> bool {
         if self.length + count > PROGRAM_LENGTH_LIMIT {
             return false;
@@ -534,6 +563,7 @@ impl CxProgram {
         true
     }
 
+    // Handles emit behavior.
     fn emit(&mut self, code: CxByteCode, length: usize) -> bool {
         if self.length + length > PROGRAM_LENGTH_LIMIT {
             return false;
@@ -543,6 +573,7 @@ impl CxProgram {
         true
     }
 
+    // Emits u32.
     fn emit_u32(&mut self, value: u32) -> bool {
         if self.length + 4 > PROGRAM_LENGTH_LIMIT {
             return false;
@@ -552,17 +583,20 @@ impl CxProgram {
         true
     }
 
+    // Emits random.
     fn emit_random(&mut self) -> bool {
         let value = self.get_random();
         self.emit_u32(value)
     }
 
+    // Gets random.
     fn get_random(&mut self) -> u32 {
         self.random.next_u32()
     }
 }
 
 impl ProgramRandom {
+    // Creates a new value for this type.
     fn new(seed: u32, nana_random_seed: Option<u32>, hx_random_type: Option<i32>) -> Self {
         if let Some(method) = hx_random_type {
             let split_seed = (seed as u64) | ((!seed as u64) << 32);
@@ -578,6 +612,7 @@ impl ProgramRandom {
         ProgramRandom::Base { seed }
     }
 
+    // Handles next u32 behavior.
     fn next_u32(&mut self) -> u32 {
         match self {
             ProgramRandom::Base { seed } => {
@@ -610,10 +645,12 @@ struct HxSplittableRandom {
 }
 
 impl HxSplittableRandom {
+    // Creates a new value for this type.
     fn new(seed: u64) -> Self {
         HxSplittableRandom { seed }
     }
 
+    // Handles next behavior.
     fn next(&mut self) -> u64 {
         self.seed = self.seed.wrapping_add(HX_SPLITMIX_INCREMENT);
         let mut z = self.seed;
@@ -625,18 +662,22 @@ impl HxSplittableRandom {
     }
 }
 
+// Handles lo32 behavior.
 fn lo32(value: u64) -> u32 {
     value as u32
 }
 
+// Handles hi32 behavior.
 fn hi32(value: u64) -> u32 {
     (value >> 32) as u32
 }
 
+// Packs u64.
 fn pack_u64(lo: u32, hi: u32) -> u64 {
     (lo as u64) | ((hi as u64) << 32)
 }
 
+// Handles HX old random behavior.
 fn hx_old_random(seed: &mut [u64; 2]) -> u64 {
     let a = seed[0];
     let b = seed[1];
@@ -667,6 +708,7 @@ fn hx_old_random(seed: &mut [u64; 2]) -> u64 {
     t.wrapping_add(a)
 }
 
+// Handles HX new random behavior.
 fn hx_new_random(seed: &mut [u64; 2]) -> u64 {
     let a = seed[0];
     let b = seed[1];
@@ -698,6 +740,7 @@ fn hx_new_random(seed: &mut [u64; 2]) -> u64 {
     t.wrapping_mul(9)
 }
 
+// Reads control block from TPM.
 pub fn read_control_block_from_tpm(path: &Path) -> Result<Vec<u32>, CxError> {
     let mut data = Vec::new();
     File::open(path)?.read_to_end(&mut data)?;

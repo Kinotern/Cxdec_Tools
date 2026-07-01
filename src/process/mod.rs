@@ -16,6 +16,7 @@ pub struct ProcessedFile {
     pub file_type: FileType,
 }
 
+// Detects and decodes a recovered file when a processor applies.
 pub(crate) fn process_file(data: Vec<u8>) -> ProcessedFile {
     let detected_type = format::detect(&data);
     let mut data = data;

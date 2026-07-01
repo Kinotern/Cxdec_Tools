@@ -26,6 +26,7 @@ pub struct ExeBasicCryptoFilter {
 }
 
 impl ExeBasicCryptoFilter {
+    // Handles from path and salt behavior.
     pub fn from_path_and_salt(path: &str, salt: &[u8]) -> Self {
         let material = derive_path_key_material(path, salt);
         let mut stored_state = [0u32; 16];
@@ -52,6 +53,7 @@ impl ExeBasicCryptoFilter {
         }
     }
 
+    // Decrypts in place.
     pub fn decrypt_in_place(&self, offset: u64, data: &mut [u8]) {
         let mut done = 0usize;
         while done < data.len() {
@@ -68,12 +70,14 @@ impl ExeBasicCryptoFilter {
         }
     }
 
+    // Handles decrypt behavior.
     pub fn decrypt(&self, offset: u64, input: &[u8]) -> Vec<u8> {
         let mut output = input.to_vec();
         self.decrypt_in_place(offset, &mut output);
         output
     }
 
+    // Handles key stream block behavior.
     fn key_stream_block(&self, block_index: u64) -> [u8; HX_CHACHA_BLOCK_LEN] {
         let mut block_state = self.stored_state;
         let counter =
@@ -84,10 +88,12 @@ impl ExeBasicCryptoFilter {
     }
 }
 
+// Decrypts resource.
 pub fn decrypt_resource(resource: &[u8], filter_path: &str, salt: &[u8]) -> Vec<u8> {
     ExeBasicCryptoFilter::from_path_and_salt(filter_path, salt).decrypt(0, resource)
 }
 
+// Derives path key material.
 pub fn derive_path_key_material(path: &str, salt: &[u8]) -> [u8; 48] {
     let mut hasher = Sha3_384::new();
     for word in path.encode_utf16() {
@@ -97,6 +103,7 @@ pub fn derive_path_key_material(path: &str, salt: &[u8]) -> [u8; 48] {
     hasher.finalize().into()
 }
 
+// Handles ChaCha block from stored state behavior.
 fn chacha_block_from_stored_state(
     stored_state: &[u32; 16],
     rounds: u32,
@@ -118,6 +125,7 @@ fn chacha_block_from_stored_state(
     out
 }
 
+// Reads le u32.
 fn read_le_u32(data: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }

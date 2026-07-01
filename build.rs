@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 const FORMATS_JSON: &str = "src/bin/formats.json";
 
+// Runs the command-line entry point.
 fn main() {
     println!("cargo:rerun-if-changed={FORMATS_JSON}");
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -21,6 +22,7 @@ fn main() {
     }
 }
 
+// Finds profile dir.
 fn find_profile_dir(out_dir: &Path) -> Option<PathBuf> {
     let mut current = out_dir;
     while let Some(parent) = current.parent() {

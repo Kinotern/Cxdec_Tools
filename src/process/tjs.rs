@@ -8,6 +8,7 @@ use crate::r#struct::tjs::load_tjs2_bytecode;
 use std::collections::HashSet;
 use tracing::info;
 
+// Scans mounted data TJS.
 pub fn scan_mounted_data_tjs(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<Vec<ScriptJob>, Box<dyn std::error::Error>> {
@@ -55,6 +56,7 @@ pub fn scan_mounted_data_tjs(
     Ok(jobs)
 }
 
+// Registers TJS string pool names.
 pub fn register_tjs_string_pool_names(
     jobs: &[ScriptJob],
     ctx: &mut RecoveryContext<'_>,
@@ -80,6 +82,7 @@ pub fn register_tjs_string_pool_names(
     Ok(())
 }
 
+// Registers text names.
 pub fn register_text_names(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -142,6 +145,7 @@ pub fn register_text_names(
     Ok(())
 }
 
+// Returns whether mounted TJS.
 fn is_mounted_tjs(
     mounted: MountedEntry,
     ctx: &mut RecoveryContext<'_>,
@@ -158,6 +162,7 @@ fn is_mounted_tjs(
     Ok(format::detect(&head) == FileType::TjsBytecode)
 }
 
+// Handles mounted TJS archive path behavior.
 fn mounted_tjs_archive_path(
     mounted: MountedEntry,
     ctx: &RecoveryContext<'_>,
@@ -166,6 +171,7 @@ fn mounted_tjs_archive_path(
         .ok_or_else(|| "archive entry index out of range".into())
 }
 
+// Returns whether mounted text like.
 fn is_mounted_text_like(
     mounted: MountedEntry,
     ctx: &mut RecoveryContext<'_>,
@@ -185,6 +191,7 @@ fn is_mounted_text_like(
     ))
 }
 
+// Handles mounted text archive path behavior.
 fn mounted_text_archive_path(
     mounted: MountedEntry,
     ctx: &RecoveryContext<'_>,
@@ -193,6 +200,7 @@ fn mounted_text_archive_path(
         .ok_or_else(|| "archive entry index out of range".into())
 }
 
+// Decodes plain text.
 fn decode_plain_text(data: &[u8]) -> Option<String> {
     if let Some(body) = data.strip_prefix(&[0xff, 0xfe]) {
         let words = body
@@ -214,10 +222,12 @@ fn decode_plain_text(data: &[u8]) -> Option<String> {
         .then(|| text.to_owned())
 }
 
+// Returns whether plain text char.
 fn is_plain_text_char(ch: char) -> bool {
     ch == '\r' || ch == '\n' || ch == '\t' || (!ch.is_control() && ch != '\0')
 }
 
+// Handles quoted strings behavior.
 fn quoted_strings(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -256,6 +266,7 @@ fn quoted_strings(text: &str) -> Vec<String> {
     out
 }
 
+// Handles text tokens behavior.
 fn text_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -271,6 +282,7 @@ fn text_tokens(text: &str) -> Vec<String> {
     out
 }
 
+// Returns whether name token char.
 fn is_name_token_char(ch: char) -> bool {
     ch == '/'
         || ch == '\\'
@@ -281,6 +293,7 @@ fn is_name_token_char(ch: char) -> bool {
         || (!ch.is_ascii() && !ch.is_control() && !ch.is_whitespace())
 }
 
+// Appends text token.
 fn push_text_token(out: &mut Vec<String>, current: &mut String) {
     if current.is_empty() {
         return;
@@ -292,6 +305,7 @@ fn push_text_token(out: &mut Vec<String>, current: &mut String) {
     }
 }
 
+// Appends text quote hints.
 fn push_text_quote_hints(out: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
     let Some(path) = clean_text_name(raw) else {
         return;
@@ -318,6 +332,7 @@ fn push_text_quote_hints(out: &mut Vec<String>, seen: &mut HashSet<String>, raw:
     }
 }
 
+// Appends text token hints.
 fn push_text_token_hints(out: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
     let Some(path) = clean_text_name(raw) else {
         return;
@@ -338,12 +353,14 @@ fn push_text_token_hints(out: &mut Vec<String>, seen: &mut HashSet<String>, raw:
     }
 }
 
+// Appends text hint.
 fn push_text_hint(out: &mut Vec<String>, seen: &mut HashSet<String>, candidate: &str) {
     if !candidate.is_empty() && seen.insert(candidate.to_owned()) {
         out.push(candidate.to_owned());
     }
 }
 
+// Cleans text name.
 fn clean_text_name(raw: &str) -> Option<String> {
     let mut value = raw
         .trim()

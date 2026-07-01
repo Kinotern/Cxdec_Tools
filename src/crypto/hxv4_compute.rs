@@ -65,6 +65,7 @@ enum HxIndexValue {
 }
 
 impl HxEntryInfo {
+    // Creates a new value for this type.
     pub fn new(id: i64, key: i64) -> Self {
         HxEntryInfo {
             path: None,
@@ -79,6 +80,7 @@ impl HxEntryInfo {
 }
 
 impl HxFilterKey {
+    // Handles from entry key behavior.
     pub fn from_entry_key(
         derivation: &mut CxEncryption,
         entry_key: u64,
@@ -114,6 +116,7 @@ impl HxFilterKey {
 }
 
 impl HxFilter {
+    // Creates a new value for this type.
     pub fn new(key: HxFilterKey) -> Self {
         HxFilter {
             spans: [
@@ -125,6 +128,7 @@ impl HxFilter {
         }
     }
 
+    // Handles from entry info behavior.
     pub fn from_entry_info(
         derivation: &mut CxEncryption,
         filter_key: u64,
@@ -138,6 +142,7 @@ impl HxFilter {
         Ok(HxFilter::new(key))
     }
 
+    // Handles decrypt behavior.
     pub fn decrypt(&self, position: u64, buffer: &mut [u8]) {
         if buffer.is_empty() {
             return;
@@ -160,6 +165,7 @@ impl HxFilter {
 }
 
 impl HxFilterSpanDecryptor {
+    // Creates a new value for this type.
     pub fn new(key: u64, flag: bool) -> Self {
         let mut decrypt_key = ((key >> 8) & 0xff) as u32;
         decrypt_key |= ((key >> 8) & 0xff00) as u32;
@@ -185,6 +191,7 @@ impl HxFilterSpanDecryptor {
         }
     }
 
+    // Handles decrypt behavior.
     pub fn decrypt(&self, position: u64, buffer: &mut [u8]) {
         if buffer.is_empty() {
             return;
@@ -203,6 +210,7 @@ impl HxFilterSpanDecryptor {
 }
 
 impl HxChachaDecryptor {
+    // Creates a new value for this type.
     pub fn new(key: &[u8], nonce: &[u8], seed: [u32; 2]) -> Option<Self> {
         if key.len() != HX_CHACHA_KEY_LEN || nonce.len() != HX_CHACHA_NONCE_LEN {
             return None;
@@ -218,6 +226,7 @@ impl HxChachaDecryptor {
         Some(HxChachaDecryptor { state })
     }
 
+    // Decrypts in place.
     pub fn decrypt_in_place(&mut self, data: &mut [u8]) {
         let mut offset = 0usize;
         while offset < data.len() {
@@ -230,6 +239,7 @@ impl HxChachaDecryptor {
         }
     }
 
+    // Handles decrypt behavior.
     pub fn decrypt(&mut self, input: &[u8], output: &mut [u8]) -> Option<()> {
         if output.len() < input.len() {
             return None;
@@ -239,6 +249,7 @@ impl HxChachaDecryptor {
         Some(())
     }
 
+    // Handles key stream block behavior.
     fn key_stream_block(&mut self) -> [u8; HX_CHACHA_BLOCK_LEN] {
         let transformed = transform_state(&self.state);
         let mut out = [0u8; HX_CHACHA_BLOCK_LEN];
@@ -251,6 +262,7 @@ impl HxChachaDecryptor {
     }
 }
 
+// Handles unicode name from hash behavior.
 pub fn unicode_name_from_hash(mut hash: u32) -> String {
     let mut out = String::new();
     while let Some(ch) = char::from_u32((hash & 0x3fff) + 0x5000) {
@@ -263,6 +275,7 @@ pub fn unicode_name_from_hash(mut hash: u32) -> String {
     out
 }
 
+// Reads HX index.
 pub fn read_hx_index(
     data: &[u8],
     index_key1: &[u8],
@@ -333,14 +346,17 @@ pub fn read_hx_index(
     Ok(out)
 }
 
+// Packs pair.
 fn pack_pair(pair: (u32, u32)) -> u64 {
     pair.0 as u64 | ((pair.1 as u64) << 32)
 }
 
+// Writes be u64.
 fn write_be_u64(value: u64, out: &mut [u8]) {
     out.copy_from_slice(&value.to_be_bytes());
 }
 
+// Decrypts header key.
 fn decrypt_header_key(position: u64, buffer: &mut [u8], key: &[u8; HX_HEADER_KEY_LEN]) {
     if position >= HX_HEADER_KEY_LEN as u64 {
         return;
@@ -352,6 +368,7 @@ fn decrypt_header_key(position: u64, buffer: &mut [u8], key: &[u8; HX_HEADER_KEY
     }
 }
 
+// Handles xor position behavior.
 fn xor_position(buffer: &mut [u8], position: u64, key_position: u64, key: u8) {
     if key == 0 || key_position < position {
         return;
@@ -362,14 +379,17 @@ fn xor_position(buffer: &mut [u8], position: u64, key_position: u64, key: u8) {
     }
 }
 
+// Reads u32.
 fn read_u32(data: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }
 
+// Writes u32.
 fn write_u32(value: u32, data: &mut [u8], offset: usize) {
     data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+// Handles quarter behavior.
 fn quarter(a: &mut u32, b: &mut u32, c: &mut u32, d: &mut u32) {
     *a = a.wrapping_add(*b);
     *d = (*d ^ *a).rotate_left(16);
@@ -381,6 +401,7 @@ fn quarter(a: &mut u32, b: &mut u32, c: &mut u32, d: &mut u32) {
     *b = (*b ^ *c).rotate_left(7);
 }
 
+// Transforms state.
 fn transform_state(state: &[u8; HX_CHACHA_BLOCK_LEN]) -> [u8; HX_CHACHA_BLOCK_LEN] {
     let mut z = [0u32; 16];
     for (i, slot) in z.iter_mut().enumerate() {
@@ -396,6 +417,7 @@ fn transform_state(state: &[u8; HX_CHACHA_BLOCK_LEN]) -> [u8; HX_CHACHA_BLOCK_LE
     out
 }
 
+// Handles ChaCha transform words behavior.
 pub(crate) fn chacha_transform_words(mut z: [u32; 16], double_rounds: usize) -> [u32; 16] {
     for _ in 0..double_rounds {
         quarter_index(&mut z, 0, 4, 8, 12);
@@ -410,6 +432,7 @@ pub(crate) fn chacha_transform_words(mut z: [u32; 16], double_rounds: usize) -> 
     z
 }
 
+// Applies one ChaCha quarter-round step for index.
 fn quarter_index(z: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     let mut va = z[a];
     let mut vb = z[b];
@@ -422,6 +445,7 @@ fn quarter_index(z: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     z[d] = vd;
 }
 
+// Increments counter.
 fn increment_counter(counter: &mut [u8]) {
     for byte in counter.iter_mut() {
         *byte = byte.wrapping_add(1);
@@ -431,6 +455,7 @@ fn increment_counter(counter: &mut [u8]) {
     }
 }
 
+// Reads HX names.
 fn read_hx_names(names_file: Option<&Path>) -> (HashMap<String, String>, HashMap<String, String>) {
     let mut path_map = HashMap::new();
     let mut name_map = HashMap::new();
@@ -458,6 +483,7 @@ fn read_hx_names(names_file: Option<&Path>) -> (HashMap<String, String>, HashMap
     (path_map, name_map)
 }
 
+// Reads index object.
 fn read_index_object<R: Read>(reader: &mut R) -> std::io::Result<HxIndexValue> {
     let mut ty = [0u8; 1];
     reader.read_exact(&mut ty)?;
@@ -497,6 +523,7 @@ fn read_index_object<R: Read>(reader: &mut R) -> std::io::Result<HxIndexValue> {
     }
 }
 
+// Reads index bytes.
 fn read_index_bytes<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {
     let count = read_index_i32(reader)?;
     if count < 0 {
@@ -507,6 +534,7 @@ fn read_index_bytes<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+// Reads index string.
 fn read_index_string<R: Read>(reader: &mut R) -> std::io::Result<String> {
     let count = read_index_i32(reader)?;
     if count < 0 {
@@ -521,18 +549,21 @@ fn read_index_string<R: Read>(reader: &mut R) -> std::io::Result<String> {
     String::from_utf16(&chars).map_err(|_| invalid("invalid Hx UTF-16 string"))
 }
 
+// Reads index i32.
 fn read_index_i32<R: Read>(reader: &mut R) -> std::io::Result<i32> {
     let mut b = [0u8; 4];
     reader.read_exact(&mut b)?;
     Ok(i32::from_be_bytes(b))
 }
 
+// Reads index i64.
 fn read_index_i64<R: Read>(reader: &mut R) -> std::io::Result<i64> {
     let mut b = [0u8; 8];
     reader.read_exact(&mut b)?;
     Ok(i64::from_be_bytes(b))
 }
 
+// Formats bytes as uppercase hexadecimal text.
 fn hex_upper(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len() * 2);
     for byte in data {
@@ -542,6 +573,7 @@ fn hex_upper(data: &[u8]) -> String {
     out
 }
 
+// Creates an invalid-data I/O error with the provided message.
 fn invalid(msg: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, msg)
 }

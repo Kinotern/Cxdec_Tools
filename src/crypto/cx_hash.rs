@@ -27,16 +27,19 @@ const BLAKE2S_SIGMA: [[usize; 16]; 10] = [
     [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
 ];
 
+// Computes the PackinOne directory hash for an archive path.
 pub fn path_hash(path: &str, domain: &str) -> [u8; PATH_HASH_LEN] {
     let data = compound_hash_input(path, domain);
     siphash24_empty_key(&data)
 }
 
+// Computes the PackinOne file-name hash for an archive leaf name.
 pub fn file_hash(name: &str, domain: &str) -> [u8; FILE_HASH_LEN] {
     let data = compound_hash_input(name, domain);
     blake2s_256(&data)
 }
 
+// Formats bytes as uppercase hexadecimal text.
 pub fn hex_upper(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len() * 2);
     for byte in data {
@@ -46,6 +49,7 @@ pub fn hex_upper(data: &[u8]) -> String {
     out
 }
 
+// Handles compound hash input behavior.
 fn compound_hash_input(value: &str, domain: &str) -> Vec<u8> {
     let mut out = utf16le(value);
     if !domain.is_empty() {
@@ -54,6 +58,7 @@ fn compound_hash_input(value: &str, domain: &str) -> Vec<u8> {
     out
 }
 
+// Handles utf16le behavior.
 fn utf16le(value: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len() * 2);
     for word in value.encode_utf16() {
@@ -62,6 +67,7 @@ fn utf16le(value: &str) -> Vec<u8> {
     out
 }
 
+// Handles siphash24 empty key behavior.
 fn siphash24_empty_key(data: &[u8]) -> [u8; PATH_HASH_LEN] {
     let mut v0 = 0x736f_6d65_7073_6575u64;
     let mut v1 = 0x646f_7261_6e64_6f6du64;
@@ -94,6 +100,7 @@ fn siphash24_empty_key(data: &[u8]) -> [u8; PATH_HASH_LEN] {
     (v0 ^ v1 ^ v2 ^ v3).to_le_bytes()
 }
 
+// Handles sip round behavior.
 fn sip_round(v0: &mut u64, v1: &mut u64, v2: &mut u64, v3: &mut u64) {
     *v0 = v0.wrapping_add(*v1);
     *v1 = v1.rotate_left(13);
@@ -114,6 +121,7 @@ fn sip_round(v0: &mut u64, v1: &mut u64, v2: &mut u64, v3: &mut u64) {
     *v2 = v2.rotate_left(32);
 }
 
+// Handles BLAKE2s 256 behavior.
 fn blake2s_256(data: &[u8]) -> [u8; FILE_HASH_LEN] {
     let mut h = BLAKE2S_IV;
     h[0] ^= 0x0101_0020;
@@ -137,6 +145,7 @@ fn blake2s_256(data: &[u8]) -> [u8; FILE_HASH_LEN] {
     out
 }
 
+// Compresses BLAKE2s.
 fn compress_blake2s(h: &mut [u32; 8], block: &[u8], counter: u64, final_block: bool) {
     let mut m = [0u32; 16];
     for (i, slot) in m.iter_mut().enumerate() {
@@ -169,6 +178,7 @@ fn compress_blake2s(h: &mut [u32; 8], block: &[u8], counter: u64, final_block: b
     }
 }
 
+// Handles BLAKE2s g behavior.
 fn blake2s_g(v: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, x: u32, y: u32) {
     v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
     v[d] = (v[d] ^ v[a]).rotate_right(16);

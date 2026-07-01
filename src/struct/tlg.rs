@@ -46,6 +46,7 @@ pub struct TlgError {
 type Result<T> = std::result::Result<T, TlgError>;
 
 impl Tlg {
+    // Handles parse behavior.
     pub fn parse(data: &[u8]) -> Result<Self> {
         let header = TlgRawHeader::read(data)?;
         let mut chunks = Vec::new();
@@ -80,6 +81,7 @@ impl Tlg {
         Ok(Self { header, chunks })
     }
 
+    // Handles QRef targets behavior.
     pub fn qref_targets(&self) -> Result<Vec<TlgRefTarget>> {
         self.chunks
             .iter()
@@ -88,6 +90,7 @@ impl Tlg {
             .collect()
     }
 
+    // Handles strings behavior.
     pub fn strings(&self) -> Result<Vec<String>> {
         Ok(self
             .qref_targets()?
@@ -101,6 +104,7 @@ impl TlgRawHeader {
     pub const LEN: usize = 20;
     const MAGIC_LEN: usize = 11;
 
+    // Handles read behavior.
     fn read(data: &[u8]) -> Result<Self> {
         if data.len() < Self::LEN {
             return Err(TlgError::new("TLG raw header is truncated"));
@@ -121,6 +125,7 @@ impl TlgRawHeader {
         })
     }
 
+    // Returns whether raw TLG.
     pub fn is_raw_tlg(data: &[u8]) -> bool {
         data.len() >= Self::MAGIC_LEN
             && &data[..3] == b"TLG"
@@ -131,6 +136,7 @@ impl TlgRawHeader {
 }
 
 impl TlgRawKind {
+    // Handles from format behavior.
     fn from_format(format: &[u8]) -> Self {
         match format {
             b"5.0" => Self::Tlg5,
@@ -148,6 +154,7 @@ impl TlgChunk {
 }
 
 impl TlgRefTarget {
+    // Handles read behavior.
     fn read(chunk: &TlgChunk) -> Result<Self> {
         let data = chunk.payload.as_slice();
         if data.len() < 16 {
@@ -187,6 +194,7 @@ impl TlgRefTarget {
 }
 
 impl TlgError {
+    // Creates a new value for this type.
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -195,6 +203,7 @@ impl TlgError {
 }
 
 impl std::fmt::Display for TlgError {
+    // Formats this value for human-readable output.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
@@ -202,6 +211,7 @@ impl std::fmt::Display for TlgError {
 
 impl std::error::Error for TlgError {}
 
+// Reads u32.
 fn read_u32(data: &[u8]) -> u32 {
     u32::from_le_bytes(data.try_into().expect("u32 input has fixed size"))
 }
@@ -211,6 +221,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // Parses QRef target.
     fn parse_qref_target() {
         let mut data = Vec::new();
         data.extend_from_slice(b"TLGref\0raw\x1a");

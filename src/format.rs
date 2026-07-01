@@ -20,6 +20,7 @@ pub enum FileType {
     Unknown,
 }
 
+// Handles detect behavior.
 pub fn detect(head: &[u8]) -> FileType {
     if head.len() >= 11 && &head[..11] == b"TLGref\0raw\x1a" {
         return FileType::TlgRef;
@@ -73,6 +74,7 @@ pub fn detect(head: &[u8]) -> FileType {
     FileType::Unknown
 }
 
+// Checks whether data looks like text.
 fn looks_like_text(head: &[u8]) -> bool {
     let sample = &head[..head.len().min(256)];
     if sample.is_empty() {
@@ -87,6 +89,7 @@ fn looks_like_text(head: &[u8]) -> bool {
     !text.is_empty() && text.chars().all(is_plain_text_char)
 }
 
+// Handles UTF-8 sample behavior.
 fn utf8_sample(sample: &[u8]) -> Option<&str> {
     match std::str::from_utf8(sample) {
         Ok(text) => Some(text),
@@ -97,10 +100,12 @@ fn utf8_sample(sample: &[u8]) -> Option<&str> {
     }
 }
 
+// Returns whether plain text char.
 fn is_plain_text_char(ch: char) -> bool {
     ch == '\r' || ch == '\n' || ch == '\t' || (!ch.is_control() && ch != '\0')
 }
 
+// Checks whether data looks like encrypted script.
 fn looks_like_encrypted_script(head: &[u8]) -> bool {
     head.len() >= 5
         && head[0] == 0xfe

@@ -62,10 +62,12 @@ pub struct Xp3HxOptions {
 }
 
 pub trait Xp3Cipher {
+    // Returns whether encrypted.
     fn is_encrypted(&self, entry: &Xp3Entry) -> bool {
         entry.is_encrypted
     }
 
+    // Decrypts entry.
     fn decrypt_entry(
         &mut self,
         entry: &Xp3Entry,
@@ -75,6 +77,7 @@ pub trait Xp3Cipher {
         self.decrypt(entry.hash, offset, data)
     }
 
+    // Handles decrypt behavior.
     fn decrypt(&mut self, hash: u32, offset: u64, data: &mut [u8]) -> std::io::Result<()>;
 }
 
@@ -99,16 +102,19 @@ impl<F> Xp3Cipher for F
 where
     F: FnMut(u32, u64, &mut [u8]) -> std::io::Result<()>,
 {
+    // Handles decrypt behavior.
     fn decrypt(&mut self, hash: u32, offset: u64, data: &mut [u8]) -> std::io::Result<()> {
         self(hash, offset, data)
     }
 }
 
 impl Xp3Archive {
+    // Opens with HX.
     pub fn open_with_hx(path: &Path, hx: Xp3HxOptions) -> std::io::Result<Self> {
         Self::open_impl(path, Some(hx))
     }
 
+    // Opens impl.
     fn open_impl(path: &Path, hx: Option<Xp3HxOptions>) -> std::io::Result<Self> {
         let mut file = File::open(path)?;
         let file_len = file.metadata()?.len();
@@ -160,6 +166,7 @@ impl Xp3Archive {
         })
     }
 
+    // Reads entry.
     pub fn read_entry<C: Xp3Cipher>(
         &mut self,
         entry_index: usize,
@@ -191,6 +198,7 @@ impl Xp3Archive {
         Ok(out)
     }
 
+    // Reads entry prefix.
     pub fn read_entry_prefix<C: Xp3Cipher>(
         &mut self,
         entry_index: usize,
@@ -231,6 +239,7 @@ impl Xp3Archive {
 }
 
 impl FilenameMap {
+    // Handles add behavior.
     fn add(&mut self, hash: u32, filename: String) {
         self.hash_map
             .entry(hash)
@@ -239,6 +248,7 @@ impl FilenameMap {
             .insert(md5_utf16_lower_hex(&filename), filename);
     }
 
+    // Handles get behavior.
     fn get(&self, hash: u32, name_or_md5: String) -> String {
         if let Some(name) = self.md5_map.get(&name_or_md5) {
             return name.clone();
@@ -250,6 +260,7 @@ impl FilenameMap {
     }
 }
 
+// Parses index.
 fn parse_index(
     file: &mut File,
     index: &[u8],
@@ -309,6 +320,7 @@ fn parse_index(
     Ok(entries)
 }
 
+// Parses file entry.
 fn parse_file_entry(
     cur: &mut Cursor<&[u8]>,
     next_entry_pos: u64,
@@ -364,6 +376,7 @@ fn parse_file_entry(
     }))
 }
 
+// Handles bind HX entry behavior.
 fn bind_hx_entry(
     name: &mut String,
     hx_entry_info: Option<&mut HashMap<String, HxEntryInfo>>,
@@ -387,6 +400,7 @@ fn bind_hx_entry(
     Some(info)
 }
 
+// Reads HXv4 section.
 fn read_hxv4_section(
     file: &mut File,
     cur: &mut Cursor<&[u8]>,
@@ -430,6 +444,7 @@ fn read_hxv4_section(
     }
 }
 
+// Parses info section.
 fn parse_info_section(
     cur: &mut Cursor<&[u8]>,
     section_size: u64,
@@ -453,6 +468,7 @@ fn parse_info_section(
     Ok(())
 }
 
+// Parses segment section.
 fn parse_segment_section(
     cur: &mut Cursor<&[u8]>,
     section_size: u64,
@@ -486,6 +502,7 @@ fn parse_segment_section(
     Ok(())
 }
 
+// Parses filename map entry.
 fn parse_filename_map_entry(
     cur: &mut Cursor<&[u8]>,
     next_entry_pos: u64,
@@ -507,6 +524,7 @@ fn parse_filename_map_entry(
     Ok(())
 }
 
+// Reads index.
 fn read_index(file: &mut File, dir_offset: u64) -> std::io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(dir_offset))?;
     let mut ty = [0u8; 1];
@@ -539,6 +557,7 @@ fn read_index(file: &mut File, dir_offset: u64) -> std::io::Result<Vec<u8>> {
     }
 }
 
+// Finds XP3 base.
 fn find_xp3_base(file: &mut File, file_len: u64) -> std::io::Result<Option<u64>> {
     file.seek(SeekFrom::Start(0))?;
     let mut head = [0u8; 11];
@@ -558,6 +577,7 @@ fn find_xp3_base(file: &mut File, file_len: u64) -> std::io::Result<Option<u64>>
         .map(|pos| pos as u64))
 }
 
+// Reads UTF-16 name.
 fn read_utf16_name<R: Read>(reader: &mut R) -> std::io::Result<String> {
     let name_size = read_i16(reader)?;
     if name_size <= 0 || name_size > 0x100 {
@@ -566,6 +586,7 @@ fn read_utf16_name<R: Read>(reader: &mut R) -> std::io::Result<String> {
     read_utf16_chars(reader, name_size as usize)
 }
 
+// Reads UTF-16 chars.
 fn read_utf16_chars<R: Read>(reader: &mut R, len: usize) -> std::io::Result<String> {
     let mut chars = Vec::with_capacity(len);
     for _ in 0..len {
@@ -576,6 +597,7 @@ fn read_utf16_chars<R: Read>(reader: &mut R, len: usize) -> std::io::Result<Stri
     String::from_utf16(&chars).map_err(|_| invalid("invalid UTF-16 filename"))
 }
 
+// Inflates a zlib-compressed byte buffer.
 fn zlib(data: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut decoder = ZlibDecoder::new(data);
     let mut out = Vec::new();
@@ -583,6 +605,7 @@ fn zlib(data: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+// Converts an archive component into a safe output path component.
 pub fn sanitize(name: &str) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in name.split(['/', '\\']) {
@@ -594,6 +617,7 @@ pub fn sanitize(name: &str) -> PathBuf {
     out
 }
 
+// Handles MD5 UTF-16 lower hex behavior.
 fn md5_utf16_lower_hex(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len() * 2);
     for c in text.to_lowercase().encode_utf16() {
@@ -603,44 +627,52 @@ fn md5_utf16_lower_hex(text: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+// Reads u32 at.
 fn read_u32_at(file: &mut File, offset: u64) -> std::io::Result<u32> {
     file.seek(SeekFrom::Start(offset))?;
     read_u32(file)
 }
 
+// Reads i64 at.
 fn read_i64_at(file: &mut File, offset: u64) -> std::io::Result<i64> {
     file.seek(SeekFrom::Start(offset))?;
     read_i64(file)
 }
 
+// Reads u32.
 fn read_u32<R: Read>(reader: &mut R) -> std::io::Result<u32> {
     let mut b = [0u8; 4];
     reader.read_exact(&mut b)?;
     Ok(u32::from_le_bytes(b))
 }
 
+// Reads i32.
 fn read_i32<R: Read>(reader: &mut R) -> std::io::Result<i32> {
     let mut b = [0u8; 4];
     reader.read_exact(&mut b)?;
     Ok(i32::from_le_bytes(b))
 }
 
+// Reads i16.
 fn read_i16<R: Read>(reader: &mut R) -> std::io::Result<i16> {
     let mut b = [0u8; 2];
     reader.read_exact(&mut b)?;
     Ok(i16::from_le_bytes(b))
 }
 
+// Reads i64.
 fn read_i64<R: Read>(reader: &mut R) -> std::io::Result<i64> {
     let mut b = [0u8; 8];
     reader.read_exact(&mut b)?;
     Ok(i64::from_le_bytes(b))
 }
 
+// Creates an invalid-data I/O error with the provided message.
 fn invalid(msg: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, msg)
 }
 
+// Computes the MD5 digest used by legacy XP3 filename mapping.
 fn md5(msg: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,

@@ -22,6 +22,7 @@ pub struct DumpSummary {
     pub written: usize,
 }
 
+// Dumps archives.
 pub fn dump_archives(args: DumpOptions) -> Result<DumpSummary, Box<dyn std::error::Error>> {
     if !args.resource_dir.exists() {
         return Err(format!(
@@ -56,6 +57,7 @@ pub fn dump_archives(args: DumpOptions) -> Result<DumpSummary, Box<dyn std::erro
     Ok(summary)
 }
 
+// Dumps archive.
 fn dump_archive(
     archive: &mut Xp3Archive,
     output: &Path,
@@ -88,6 +90,7 @@ fn dump_archive(
     Ok(written)
 }
 
+// Dumps entry name.
 fn dump_entry_name(archive: &Xp3Archive, index: usize) -> String {
     entry_archive_path(&archive.entries[index])
 }

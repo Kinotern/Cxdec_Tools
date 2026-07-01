@@ -1,6 +1,7 @@
 use flate2::read::ZlibDecoder;
 use std::io::Read;
 
+// Handles process behavior.
 pub fn process(data: &[u8]) -> Option<Vec<u8>> {
     let enc_type = *data.get(2)?;
     let body = data.get(5..)?;
@@ -12,6 +13,7 @@ pub fn process(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+// Decrypts type0.
 fn decrypt_type0(body: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(body.len() + 2);
     out.extend_from_slice(&[0xff, 0xfe]);
@@ -25,6 +27,7 @@ fn decrypt_type0(body: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+// Decrypts type1.
 fn decrypt_type1(body: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(body.len() + 2);
     out.extend_from_slice(&[0xff, 0xfe]);
@@ -36,6 +39,7 @@ fn decrypt_type1(body: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+// Decompresses type2.
 fn decompress_type2(body: &[u8]) -> Option<Vec<u8>> {
     if body.len() < 16 {
         return None;

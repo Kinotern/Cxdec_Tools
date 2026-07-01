@@ -95,6 +95,7 @@ struct JsonHxIndexKey {
 static GAMES: OnceLock<Vec<GameScheme>> = OnceLock::new();
 
 impl GameScheme {
+    // Returns whether supported by CX decoder.
     pub fn is_supported_by_cx_decoder(&self) -> bool {
         match self.variant {
             CryptVariant::CxEncryption
@@ -110,6 +111,7 @@ impl GameScheme {
         }
     }
 
+    // Converts this value to CX scheme.
     pub fn to_cx_scheme(&self) -> crate::crypto::hxv4_shellcode::CxScheme {
         crate::crypto::hxv4_shellcode::CxScheme {
             mask: self.mask,
@@ -124,6 +126,7 @@ impl GameScheme {
         }
     }
 
+    // Converts this value to XP3 HX options.
     pub fn to_xp3_hx_options(
         &self,
         archive_dir: Option<&Path>,
@@ -154,6 +157,7 @@ impl GameScheme {
     }
 }
 
+// Handles games behavior.
 pub fn games() -> Result<&'static [GameScheme], Box<dyn std::error::Error>> {
     if let Some(games) = GAMES.get() {
         return Ok(games);
@@ -163,6 +167,7 @@ pub fn games() -> Result<&'static [GameScheme], Box<dyn std::error::Error>> {
     Ok(GAMES.get().unwrap())
 }
 
+// Finds game.
 pub fn find_game(name: &str) -> Result<Option<&'static GameScheme>, Box<dyn std::error::Error>> {
     let games = games()?;
     if let Some(game) = games
@@ -183,12 +188,14 @@ pub fn find_game(name: &str) -> Result<Option<&'static GameScheme>, Box<dyn std:
     }
 }
 
+// Loads games.
 pub fn load_games(path: impl AsRef<Path>) -> Result<Vec<GameScheme>, Box<dyn std::error::Error>> {
     let data = std::fs::read_to_string(path)?;
     let json: FormatsJson = serde_json::from_str(&data)?;
     Ok(json.items.into_iter().map(GameScheme::from).collect())
 }
 
+// Handles default formats JSON path behavior.
 fn default_formats_json_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
     if let Ok(path) = std::env::var("CXDEC_FORMATS_JSON") {
         return Ok(path.into());
@@ -214,12 +221,14 @@ fn default_formats_json_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
     )
 }
 
+// Handles executable formats JSON path behavior.
 fn executable_formats_json_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let path = exe.parent()?.join(FORMATS_JSON_NAME);
     path.exists().then_some(path)
 }
 
+// Handles variant behavior.
 fn variant(name: &str) -> CryptVariant {
     match name {
         "CxEncryption" => CryptVariant::CxEncryption,
@@ -233,6 +242,7 @@ fn variant(name: &str) -> CryptVariant {
     }
 }
 
+// Handles array behavior.
 fn array<const N: usize>(value: Option<Vec<u8>>, default: [u8; N]) -> [u8; N] {
     let Some(value) = value else {
         return default;
@@ -241,6 +251,7 @@ fn array<const N: usize>(value: Option<Vec<u8>>, default: [u8; N]) -> [u8; N] {
 }
 
 impl From<JsonGameScheme> for GameScheme {
+    // Converts the source value into this type.
     fn from(value: JsonGameScheme) -> Self {
         let hx_index_key_dict = value
             .hx_index_key_dict

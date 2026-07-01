@@ -20,6 +20,7 @@ pub struct RecoveryOptions {
 
 const RECOVER_STAGE_COUNT: usize = 10;
 
+// Handles run recover behavior.
 pub fn run_recover(args: RecoveryOptions) -> Result<(), Box<dyn std::error::Error>> {
     log_stage(1, RECOVER_STAGE_COUNT, "prepare input/output");
     if !args.input_dir.is_dir() {
@@ -79,6 +80,7 @@ pub fn run_recover(args: RecoveryOptions) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+// Handles log stage behavior.
 fn log_stage(index: usize, total: usize, name: &str) {
     info!("========== [{index}/{total}] {name} ==========");
 }
@@ -88,6 +90,7 @@ struct DetectedStartup {
     data: Vec<u8>,
 }
 
+// Detects game startup.
 fn detect_game_startup(input_dir: &Path) -> Result<DetectedStartup, Box<dyn std::error::Error>> {
     let candidates = exe_candidates(input_dir)?;
     if candidates.is_empty() {
@@ -136,6 +139,7 @@ fn detect_game_startup(input_dir: &Path) -> Result<DetectedStartup, Box<dyn std:
     Ok(matches.remove(0))
 }
 
+// Handles EXE candidates behavior.
 fn exe_candidates(input_dir: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     let mut paths = Vec::new();
     for entry in std::fs::read_dir(input_dir)? {
@@ -153,6 +157,7 @@ fn exe_candidates(input_dir: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::
     Ok(paths)
 }
 
+// Handles EXE candidate sort key behavior.
 fn exe_candidate_sort_key(path: &Path) -> (u8, String) {
     let name = path
         .file_name()
@@ -167,6 +172,7 @@ fn exe_candidate_sort_key(path: &Path) -> (u8, String) {
     (u8::from(auxiliary), name)
 }
 
+// Builds a progress bar with the project-wide display style.
 pub fn progress_bar(len: usize) -> ProgressBar {
     let pb = ProgressBar::new(len as u64);
     let style = ProgressStyle::with_template(
@@ -178,6 +184,7 @@ pub fn progress_bar(len: usize) -> ProgressBar {
     pb
 }
 
+// Registers startup TJS names.
 fn register_startup_tjs_names(
     startup: &[u8],
     ctx: &mut RecoveryContext<'_>,

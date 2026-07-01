@@ -11,6 +11,7 @@ enum Command {
     Dump(DumpOptions),
 }
 
+// Runs the command-line entry point.
 fn main() {
     init_logger();
 
@@ -29,6 +30,7 @@ fn main() {
     }
 }
 
+// Initializes tracing output from the environment filter.
 fn init_logger() {
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("cxdec_tools=info"));
@@ -38,6 +40,7 @@ fn init_logger() {
         .init();
 }
 
+// Handles run behavior.
 fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
     match command {
         Command::Recover(args) => run_recover(args),
@@ -45,6 +48,7 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+// Handles run dump behavior.
 fn run_dump(args: DumpOptions) -> Result<(), Box<dyn std::error::Error>> {
     let summary = dump_archives(args)?;
     info!(
@@ -56,6 +60,7 @@ fn run_dump(args: DumpOptions) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Parses args.
 fn parse_args() -> Result<Command, String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
@@ -89,6 +94,7 @@ fn parse_args() -> Result<Command, String> {
     }
 }
 
+// Prints command-line usage information.
 fn usage() {
     eprintln!("cxdec-tools <mode> <game_name> <hash_domain> <input_dir> <output_dir>");
     eprintln!();

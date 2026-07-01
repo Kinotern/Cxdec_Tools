@@ -55,10 +55,12 @@ pub struct PbdError {
 type Result<T> = std::result::Result<T, PbdError>;
 
 impl Pbd {
+    // Handles parse behavior.
     pub fn parse(data: &[u8]) -> Result<Self> {
         Self::parse_with_outer_iv(data, &[])
     }
 
+    // Parses with outer IV.
     pub fn parse_with_outer_iv(data: &[u8], outer_iv: &[u8]) -> Result<Self> {
         let (header, iv, encrypted_payload) = PbdHeader::read(data)?;
         let payload = decrypt_payload(&header, iv, outer_iv, encrypted_payload)?;
@@ -84,6 +86,7 @@ impl Pbd {
         })
     }
 
+    // Handles layer images behavior.
     pub fn layer_images(&self) -> Vec<PbdLayerImage> {
         let PbdValue::Array(items) = &self.root else {
             return Vec::new();
@@ -104,6 +107,7 @@ impl Pbd {
 }
 
 impl PbdHeader {
+    // Handles read behavior.
     fn read(data: &[u8]) -> Result<(Self, &[u8], &[u8])> {
         if data.len() < 16 {
             return Err(PbdError::new("PBD header is truncated"));
@@ -148,6 +152,7 @@ impl PbdHeader {
 }
 
 impl PbdValue {
+    // Views this value as dictionary when possible.
     fn as_dictionary(&self) -> Option<&[(String, PbdValue)]> {
         match self {
             Self::Dictionary(items) => Some(items),
@@ -155,6 +160,7 @@ impl PbdValue {
         }
     }
 
+    // Views this value as i64 when possible.
     fn as_i64(&self) -> Option<i64> {
         match self {
             Self::Integer(value) => Some(*value),
@@ -163,6 +169,7 @@ impl PbdValue {
         }
     }
 
+    // Views this value as layer id when possible.
     fn as_layer_id(&self) -> Option<String> {
         match self {
             Self::Integer(value) if *value >= 0 => Some(value.to_string()),
@@ -173,6 +180,7 @@ impl PbdValue {
 }
 
 impl Endian {
+    // Reads u16.
     fn read_u16(self, data: &[u8]) -> u16 {
         let bytes = [data[0], data[1]];
         match self {
@@ -181,6 +189,7 @@ impl Endian {
         }
     }
 
+    // Reads u32.
     fn read_u32(self, data: &[u8]) -> u32 {
         let bytes = [data[0], data[1], data[2], data[3]];
         match self {
@@ -189,6 +198,7 @@ impl Endian {
         }
     }
 
+    // Reads u64.
     fn read_u64(self, data: &[u8]) -> u64 {
         let bytes = [
             data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
@@ -201,6 +211,7 @@ impl Endian {
 }
 
 impl PbdError {
+    // Creates a new value for this type.
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -209,6 +220,7 @@ impl PbdError {
 }
 
 impl fmt::Display for PbdError {
+    // Formats this value for human-readable output.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.message.fmt(f)
     }
@@ -223,6 +235,7 @@ struct VariantReader<'a> {
 }
 
 impl<'a> VariantReader<'a> {
+    // Creates a new value for this type.
     fn new(data: &'a [u8], endian: Endian) -> Self {
         Self {
             data,
@@ -231,10 +244,12 @@ impl<'a> VariantReader<'a> {
         }
     }
 
+    // Handles remaining behavior.
     fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.pos)
     }
 
+    // Handles take behavior.
     fn take(&mut self, size: usize) -> Result<&'a [u8]> {
         let end = self
             .pos
@@ -251,21 +266,25 @@ impl<'a> VariantReader<'a> {
         Ok(value)
     }
 
+    // Reads u32.
     fn read_u32(&mut self) -> Result<u32> {
         let endian = self.endian;
         Ok(endian.read_u32(self.take(4)?))
     }
 
+    // Reads i64.
     fn read_i64(&mut self) -> Result<i64> {
         let endian = self.endian;
         Ok(endian.read_u64(self.take(8)?) as i64)
     }
 
+    // Reads f64.
     fn read_f64(&mut self) -> Result<f64> {
         let endian = self.endian;
         Ok(f64::from_bits(endian.read_u64(self.take(8)?)))
     }
 
+    // Reads TJS string.
     fn read_tjs_string(&mut self) -> Result<String> {
         let char_count = self.read_u32()? as usize;
         let bytes = self.take(
@@ -286,6 +305,7 @@ impl<'a> VariantReader<'a> {
         Ok(String::from_utf16_lossy(&words))
     }
 
+    // Reads variant.
     fn read_variant(&mut self) -> Result<PbdValue> {
         let token_pos = self.pos;
         let token = self.take(1)?[0];
@@ -326,11 +346,13 @@ impl<'a> VariantReader<'a> {
     }
 }
 
+// Handles dict get behavior.
 fn dict_get<'a>(dict: &'a [(String, PbdValue)], key: &str) -> Option<&'a PbdValue> {
     dict.iter()
         .find_map(|(item_key, value)| (item_key == key).then_some(value))
 }
 
+// Decrypts payload.
 fn decrypt_payload(
     header: &PbdHeader,
     inner_iv: &[u8],
@@ -356,6 +378,7 @@ fn decrypt_payload(
         .collect())
 }
 
+// Handles crypt params behavior.
 fn crypt_params(mode: u16) -> Option<(usize, usize)> {
     match mode {
         1 => Some((8, 16)),
@@ -368,6 +391,7 @@ fn crypt_params(mode: u16) -> Option<(usize, usize)> {
     }
 }
 
+// Decompresses LZ4 stream.
 fn decompress_lz4_stream(data: &[u8], endian: Endian) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     let mut pos = 0usize;
@@ -398,6 +422,7 @@ fn decompress_lz4_stream(data: &[u8], endian: Endian) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+// Handles LZ4 stream block behavior.
 fn lz4_stream_block(payload: &[u8], output: &mut Vec<u8>) -> Result<()> {
     let mut pos = 0usize;
     while pos < payload.len() {
@@ -436,6 +461,7 @@ fn lz4_stream_block(payload: &[u8], output: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
+// Reads LZ4 len.
 fn read_lz4_len(payload: &[u8], pos: &mut usize, nibble: u8) -> Result<usize> {
     let mut len = nibble as usize;
     if nibble != 15 {
@@ -476,6 +502,7 @@ const BLAKE2S_SIGMA: [[usize; 16]; 10] = [
     [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
 ];
 
+// Handles packinone keystream behavior.
 fn packinone_keystream(
     seed: u32,
     iv: &[u8],
@@ -534,6 +561,7 @@ fn packinone_keystream(
     output
 }
 
+// Handles packinone ChaCha block behavior.
 fn packinone_chacha_block(state: &[u32; 16], rounds: usize) -> Vec<u8> {
     let mut work = [0u32; 16];
     for (dst, src) in work.iter_mut().zip(state) {
@@ -558,6 +586,7 @@ fn packinone_chacha_block(state: &[u32; 16], rounds: usize) -> Vec<u8> {
     out
 }
 
+// Applies one ChaCha quarter-round step for round.
 fn quarter_round(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     state[a] = state[a].wrapping_add(state[b]);
     state[d] = (state[d] ^ state[a]).rotate_left(16);
@@ -569,6 +598,7 @@ fn quarter_round(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) 
     state[b] = (state[b] ^ state[c]).rotate_left(7);
 }
 
+// Handles packinone XXH32 behavior.
 fn packinone_xxh32(data: &[u8], seed: u32) -> u32 {
     const PRIME32_1: u32 = 0x9E3779B1;
     const PRIME32_2: u32 = 0x85EBCA77;
@@ -627,12 +657,14 @@ fn packinone_xxh32(data: &[u8], seed: u32) -> u32 {
     h
 }
 
+// Handles round XXH32 behavior.
 fn round_xxh32(acc: u32, input: u32) -> u32 {
     acc.wrapping_add(input.wrapping_mul(0x85EBCA77))
         .rotate_left(13)
         .wrapping_mul(0x9E3779B1)
 }
 
+// Handles keyed BLAKE2s 32 behavior.
 fn keyed_blake2s_32(seed: u32, data: &[u8]) -> [u8; 32] {
     let mut h = BLAKE2S_IV;
     h[0] ^= 0x0101_0420;
@@ -660,6 +692,7 @@ fn keyed_blake2s_32(seed: u32, data: &[u8]) -> [u8; 32] {
     out
 }
 
+// Handles BLAKE2s compress behavior.
 fn blake2s_compress(h: &mut [u32; 8], block: &[u8; 64], count: u64, last: bool) {
     let mut m = [0u32; 16];
     for index in 0..16 {
@@ -691,6 +724,7 @@ fn blake2s_compress(h: &mut [u32; 8], block: &[u8; 64], count: u64, last: bool) 
     }
 }
 
+// Handles BLAKE2s g behavior.
 fn blake2s_g(v: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, x: u32, y: u32) {
     v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
     v[d] = (v[d] ^ v[a]).rotate_right(16);
@@ -702,6 +736,7 @@ fn blake2s_g(v: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, x: u32, 
     v[b] = (v[b] ^ v[c]).rotate_right(7);
 }
 
+// Handles le u32 behavior.
 fn le_u32(data: &[u8]) -> u32 {
     u32::from_le_bytes([data[0], data[1], data[2], data[3]])
 }
@@ -711,6 +746,7 @@ mod tests {
     use super::*;
 
     #[test]
+    // Handles packinone BLAKE2s digest matches verified empty IV behavior.
     fn packinone_blake2s_digest_matches_verified_empty_iv() {
         let digest = keyed_blake2s_32(0x6F19_4343, &[]);
         assert_eq!(
@@ -720,6 +756,7 @@ mod tests {
     }
 
     #[test]
+    // Handles layer images extracts normal layer ids behavior.
     fn layer_images_extracts_normal_layer_ids() {
         let pbd = Pbd {
             header: PbdHeader {
@@ -750,6 +787,7 @@ mod tests {
         );
     }
 
+    // Handles hex lower behavior.
     fn hex_lower(data: &[u8]) -> String {
         let mut out = String::with_capacity(data.len() * 2);
         for byte in data {

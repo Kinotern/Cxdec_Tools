@@ -8,6 +8,7 @@ use crate::r#struct::tlg::Tlg;
 use std::collections::HashSet;
 use tracing::info;
 
+// Registers TLG ref names.
 pub fn register_tlg_ref_names(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -73,6 +74,7 @@ pub fn register_tlg_ref_names(
     Ok(())
 }
 
+// Returns whether mounted TLG ref.
 fn is_mounted_tlg_ref(
     mounted: MountedEntry,
     ctx: &mut RecoveryContext<'_>,
@@ -89,6 +91,7 @@ fn is_mounted_tlg_ref(
     Ok(format::detect(&head) == FileType::TlgRef)
 }
 
+// Appends TLG hint.
 fn push_tlg_hint(out: &mut Vec<String>, seen: &mut HashSet<String>, raw: String) {
     let value = raw.trim().replace('\\', "/");
     if value.is_empty() || value.contains(['?', '<', '>']) {

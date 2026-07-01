@@ -8,6 +8,7 @@ use crate::r#struct::psb::Psb;
 use std::collections::HashSet;
 use tracing::info;
 
+// Scans mounted scns.
 pub fn scan_mounted_scns(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<Vec<ScriptJob>, Box<dyn std::error::Error>> {
@@ -44,6 +45,7 @@ pub fn scan_mounted_scns(
     Ok(jobs)
 }
 
+// Registers SCN constant pool names.
 pub fn register_scn_constant_pool_names(
     jobs: &[ScriptJob],
     ctx: &mut RecoveryContext<'_>,
@@ -57,6 +59,7 @@ pub fn register_scn_constant_pool_names(
     Ok(())
 }
 
+// Collects SCN string hints parallel.
 fn collect_scn_string_hints_parallel(jobs: &[ScriptJob]) -> (Vec<String>, usize, usize) {
     let pb = progress_bar(jobs.len());
     if jobs.is_empty() {
@@ -120,6 +123,7 @@ fn collect_scn_string_hints_parallel(jobs: &[ScriptJob]) -> (Vec<String>, usize,
     (hints, parsed, parse_errors)
 }
 
+// Recovers scene list.
 fn recover_scene_list(
     ctx: &mut RecoveryContext<'_>,
 ) -> Result<Option<super::common::RecoveredFile>, Box<dyn std::error::Error>> {
@@ -132,6 +136,7 @@ fn recover_scene_list(
     Ok(None)
 }
 
+// Parses scene list.
 fn parse_scene_list(data: &[u8]) -> Vec<String> {
     let text = decode_text(data);
     let mut out = Vec::new();
@@ -150,6 +155,7 @@ fn parse_scene_list(data: &[u8]) -> Vec<String> {
     out
 }
 
+// Recovers first SCN candidate.
 fn recover_first_scn_candidate(
     candidates: &[String],
     ctx: &mut RecoveryContext<'_>,
@@ -162,6 +168,7 @@ fn recover_first_scn_candidate(
     Ok(None)
 }
 
+// Handles scene name to SCN candidates behavior.
 fn scene_name_to_scn_candidates(scene_name: &str) -> Vec<String> {
     let normalized = normalize_archive_path(scene_name);
     let mut out = Vec::new();
@@ -180,6 +187,7 @@ fn scene_name_to_scn_candidates(scene_name: &str) -> Vec<String> {
     out
 }
 
+// Appends scene candidate.
 fn push_scene_candidate(out: &mut Vec<String>, path: &str) {
     push_unique_candidate(out, path.to_owned());
     if !path.contains('/') {
@@ -188,6 +196,7 @@ fn push_scene_candidate(out: &mut Vec<String>, path: &str) {
     }
 }
 
+// Decodes text.
 fn decode_text(data: &[u8]) -> String {
     if let Some(body) = data.strip_prefix(&[0xff, 0xfe]) {
         let words = body
@@ -206,6 +215,7 @@ fn decode_text(data: &[u8]) -> String {
     String::from_utf8_lossy(data).into_owned()
 }
 
+// Appends SCN constant hints.
 fn push_scn_constant_hints(out: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
     let Some(cleaned) = clean_scn_constant(raw) else {
         return;
@@ -214,12 +224,14 @@ fn push_scn_constant_hints(out: &mut Vec<String>, seen: &mut HashSet<String>, ra
     push_scn_hint(out, seen, cleaned);
 }
 
+// Appends SCN hint.
 fn push_scn_hint(out: &mut Vec<String>, seen: &mut HashSet<String>, candidate: String) {
     if !candidate.is_empty() && seen.insert(candidate.clone()) {
         out.push(candidate);
     }
 }
 
+// Cleans SCN constant.
 fn clean_scn_constant(raw: &str) -> Option<String> {
     let mut value = raw
         .trim()
