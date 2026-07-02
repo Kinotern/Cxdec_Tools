@@ -1,5 +1,6 @@
 //! Minimal FreeMote-compatible PSB reader for structure and constant pools.
 
+use crate::io::BinaryReader;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
@@ -52,7 +53,7 @@ type Result<T> = std::result::Result<T, PsbError>;
 impl Psb {
     // Handles parse behavior.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let mut reader = Reader::new(data);
+        let mut reader = BinaryReader::new(data);
         let header = PsbHeader::read(&mut reader)?;
         if header.is_header_encrypted(data.len()) {
             return Err(PsbError::new("encrypted PSB headers are not supported"));
@@ -64,10 +65,10 @@ impl Psb {
             let name_indexes = read_array_at(data, header.header_length)?;
             load_v1_names(data, &header, &name_indexes)?
         } else {
-            let mut names_reader = Reader::new_at(data, header.offset_names as usize)?;
-            let charset = names_reader.read_typed_array()?;
-            let names_data = names_reader.read_typed_array()?;
-            let name_indexes = names_reader.read_typed_array()?;
+            let mut names_reader = BinaryReader::new_at(data, header.offset_names as usize)?;
+            let charset = read_typed_array(&mut names_reader)?;
+            let names_data = read_typed_array(&mut names_reader)?;
+            let name_indexes = read_typed_array(&mut names_reader)?;
             load_trie_names(&charset, &names_data, &name_indexes)?
         };
 
@@ -77,7 +78,7 @@ impl Psb {
             names,
             strings: strings.clone(),
         };
-        let mut entry_reader = Reader::new_at(data, header.offset_entries as usize)?;
+        let mut entry_reader = BinaryReader::new_at(data, header.offset_entries as usize)?;
         let root = parser.unpack(&mut entry_reader)?;
 
         Ok(Self {
@@ -96,16 +97,16 @@ impl Psb {
 
 impl PsbHeader {
     // Handles read behavior.
-    fn read(reader: &mut Reader<'_>) -> Result<Self> {
+    fn read(reader: &mut BinaryReader<'_>) -> Result<Self> {
         let signature = reader.read_bytes(4)?;
         if !signature.starts_with(b"PSB") {
             return Err(PsbError::new("not a PSB file"));
         }
 
-        let version = reader.read_u16()?;
-        let header_encrypt = reader.read_u16()?;
-        let header_length = reader.read_u32()?;
-        let offset_names = reader.read_u32()?;
+        let version = reader.read_u16_le()?;
+        let header_encrypt = reader.read_u16_le()?;
+        let header_length = reader.read_u32_le()?;
+        let offset_names = reader.read_u32_le()?;
 
         let mut header = PsbHeader {
             version,
@@ -125,19 +126,19 @@ impl PsbHeader {
         };
 
         if offset_names < reader.len() as u32 {
-            header.offset_strings = reader.read_u32()?;
-            header.offset_strings_data = reader.read_u32()?;
-            header.offset_chunk_offsets = reader.read_u32()?;
-            header.offset_chunk_lengths = reader.read_u32()?;
-            header.offset_chunk_data = reader.read_u32()?;
-            header.offset_entries = reader.read_u32()?;
+            header.offset_strings = reader.read_u32_le()?;
+            header.offset_strings_data = reader.read_u32_le()?;
+            header.offset_chunk_offsets = reader.read_u32_le()?;
+            header.offset_chunk_lengths = reader.read_u32_le()?;
+            header.offset_chunk_data = reader.read_u32_le()?;
+            header.offset_entries = reader.read_u32_le()?;
             if version > 2 {
-                header.checksum = reader.read_u32()?;
+                header.checksum = reader.read_u32_le()?;
             }
             if version > 3 {
-                header.offset_extra_chunk_offsets = reader.read_u32()?;
-                header.offset_extra_chunk_lengths = reader.read_u32()?;
-                header.offset_extra_chunk_data = reader.read_u32()?;
+                header.offset_extra_chunk_offsets = reader.read_u32_le()?;
+                header.offset_extra_chunk_lengths = reader.read_u32_le()?;
+                header.offset_extra_chunk_data = reader.read_u32_le()?;
             }
         }
 
@@ -164,31 +165,34 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     // Handles unpack behavior.
-    fn unpack(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
+    fn unpack(&mut self, reader: &mut BinaryReader<'_>) -> Result<PsbValue> {
         let type_byte = reader.read_u8()?;
         match type_byte {
             0x00 | 0x01 => Ok(PsbValue::Null),
             0x02 => Ok(PsbValue::Bool(false)),
             0x03 => Ok(PsbValue::Bool(true)),
             0x04 => Ok(PsbValue::Int(0)),
-            0x05..=0x0c => Ok(PsbValue::Int(reader.read_signed_compact(type_byte - 0x04)?)),
-            0x0d..=0x14 => Ok(PsbValue::Array(reader.read_array(type_byte - 0x0d + 1)?)),
+            0x05..=0x0c => Ok(PsbValue::Int(read_signed_compact(
+                reader,
+                type_byte - 0x04,
+            )?)),
+            0x0d..=0x14 => Ok(PsbValue::Array(read_array(reader, type_byte - 0x0d + 1)?)),
             0x15..=0x18 => {
-                let index = reader.read_compact_u32(type_byte - 0x15 + 1)?;
+                let index = read_compact_u32(reader, type_byte - 0x15 + 1)?;
                 Ok(PsbValue::String(self.load_string(index)?))
             }
             0x19..=0x1c => Ok(PsbValue::Resource {
-                index: reader.read_compact_u32(type_byte - 0x19 + 1)?,
+                index: read_compact_u32(reader, type_byte - 0x19 + 1)?,
                 extra: false,
             }),
             0x1d => Ok(PsbValue::Float(0.0)),
-            0x1e => Ok(PsbValue::Float(f32::from_bits(reader.read_u32()?))),
-            0x1f => Ok(PsbValue::Double(f64::from_bits(reader.read_u64()?))),
+            0x1e => Ok(PsbValue::Float(f32::from_bits(reader.read_u32_le()?))),
+            0x1f => Ok(PsbValue::Double(f64::from_bits(reader.read_u64_le()?))),
             0x20 => self.load_list(reader),
             0x21 if self.header.version == 1 => self.load_object_v1(reader),
             0x21 => self.load_object(reader),
             0x22..=0x25 => Ok(PsbValue::Resource {
-                index: reader.read_compact_u32(type_byte - 0x22 + 1)?,
+                index: read_compact_u32(reader, type_byte - 0x22 + 1)?,
                 extra: true,
             }),
             _ => Err(PsbError::new(format!(
@@ -199,11 +203,11 @@ impl Parser<'_> {
     }
 
     // Loads object.
-    fn load_object(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
+    fn load_object(&mut self, reader: &mut BinaryReader<'_>) -> Result<PsbValue> {
         let name_count_type = reader.read_u8()?;
-        let names = reader.read_array(array_size_from_type(name_count_type)?)?;
+        let names = read_array(reader, array_size_from_type(name_count_type)?)?;
         let offset_count_type = reader.read_u8()?;
-        let offsets = reader.read_array(array_size_from_type(offset_count_type)?)?;
+        let offsets = read_array(reader, array_size_from_type(offset_count_type)?)?;
         let base = reader.position();
         let mut object = BTreeMap::new();
 
@@ -214,7 +218,8 @@ impl Parser<'_> {
             let Some(name) = self.names.get(*name_index as usize).cloned() else {
                 continue;
             };
-            let mut child_reader = Reader::new_at(self.data, checked_add(base, *offset as usize)?)?;
+            let mut child_reader =
+                BinaryReader::new_at(self.data, checked_add(base, *offset as usize)?)?;
             let value = self.unpack(&mut child_reader)?;
             object.insert(name, value);
         }
@@ -223,19 +228,20 @@ impl Parser<'_> {
     }
 
     // Loads object v1.
-    fn load_object_v1(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
+    fn load_object_v1(&mut self, reader: &mut BinaryReader<'_>) -> Result<PsbValue> {
         let offset_count_type = reader.read_u8()?;
-        let offsets = reader.read_array(array_size_from_type(offset_count_type)?)?;
+        let offsets = read_array(reader, array_size_from_type(offset_count_type)?)?;
         let base = reader.position();
         let mut object = BTreeMap::new();
 
         for offset in offsets {
-            let mut child_reader = Reader::new_at(self.data, checked_add(base, offset as usize)?)?;
+            let mut child_reader =
+                BinaryReader::new_at(self.data, checked_add(base, offset as usize)?)?;
             let type_byte = child_reader.read_u8()?;
             if !(0x05..=0x08).contains(&type_byte) {
                 return Err(PsbError::new("invalid PSBv1 object key type"));
             }
-            let name_index = child_reader.read_compact_u32(type_byte - 0x04)?;
+            let name_index = read_compact_u32(&mut child_reader, type_byte - 0x04)?;
             let Some(name) = self.names.get(name_index as usize).cloned() else {
                 continue;
             };
@@ -247,14 +253,15 @@ impl Parser<'_> {
     }
 
     // Loads list.
-    fn load_list(&mut self, reader: &mut Reader<'_>) -> Result<PsbValue> {
+    fn load_list(&mut self, reader: &mut BinaryReader<'_>) -> Result<PsbValue> {
         let offset_count_type = reader.read_u8()?;
-        let offsets = reader.read_array(array_size_from_type(offset_count_type)?)?;
+        let offsets = read_array(reader, array_size_from_type(offset_count_type)?)?;
         let base = reader.position();
         let mut values = Vec::with_capacity(offsets.len());
 
         for offset in offsets {
-            let mut child_reader = Reader::new_at(self.data, checked_add(base, offset as usize)?)?;
+            let mut child_reader =
+                BinaryReader::new_at(self.data, checked_add(base, offset as usize)?)?;
             values.push(self.unpack(&mut child_reader)?);
         }
 
@@ -270,142 +277,71 @@ impl Parser<'_> {
     }
 }
 
-struct Reader<'a> {
-    data: &'a [u8],
-    pos: usize,
+// Reads a compact little-endian PSB integer.
+fn read_compact_u32(reader: &mut BinaryReader<'_>, size: u8) -> Result<u32> {
+    if size > 4 {
+        return Err(PsbError::new(format!("invalid compact u32 size: {size}")));
+    }
+    Ok(unzip_u32(reader.read_bytes(size as usize)?))
 }
 
-impl<'a> Reader<'a> {
-    // Creates a new value for this type.
-    fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
+// Reads a signed compact little-endian PSB integer.
+fn read_signed_compact(reader: &mut BinaryReader<'_>, size: u8) -> Result<i64> {
+    if size > 8 {
+        return Err(PsbError::new(format!(
+            "invalid compact integer size: {size}"
+        )));
+    }
+    Ok(unzip_i64(reader.read_bytes(size as usize)?))
+}
+
+// Reads a typed PSB array.
+fn read_typed_array(reader: &mut BinaryReader<'_>) -> Result<Vec<u32>> {
+    let type_byte = reader.read_u8()?;
+    read_array(reader, array_size_from_type(type_byte)?)
+}
+
+// Reads a PSB compact integer array.
+fn read_array(reader: &mut BinaryReader<'_>, count_size: u8) -> Result<Vec<u32>> {
+    if count_size > 8 {
+        return Err(PsbError::new(format!(
+            "invalid PSB array count size: {count_size}"
+        )));
+    }
+    let count = unzip_u64(reader.read_bytes(count_size as usize)?) as usize;
+    let entry_type = reader.read_u8()?;
+    if entry_type < 0x0c {
+        return Err(PsbError::new(format!(
+            "invalid PSB array entry type: 0x{entry_type:02X}"
+        )));
+    }
+    let entry_size = entry_type - 0x0c;
+    if entry_size > 4 {
+        return Err(PsbError::new(format!(
+            "unsupported PSB array entry size: {entry_size}"
+        )));
+    }
+    if entry_size == 0 {
+        return if count == 0 {
+            Ok(Vec::new())
+        } else {
+            Err(PsbError::new("non-empty PSB array with zero-width entries"))
+        };
     }
 
-    // Handles new at behavior.
-    fn new_at(data: &'a [u8], pos: usize) -> Result<Self> {
-        if pos > data.len() {
-            return Err(PsbError::new(format!("offset out of range: 0x{pos:X}")));
-        }
-        Ok(Self { data, pos })
+    let byte_len = checked_mul(count, entry_size as usize)?;
+    let bytes = reader.read_bytes(byte_len)?;
+    let mut values = Vec::with_capacity(count);
+    for chunk in bytes.chunks(entry_size as usize) {
+        values.push(unzip_u32(chunk));
     }
-
-    // Handles len behavior.
-    fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    // Handles position behavior.
-    fn position(&self) -> usize {
-        self.pos
-    }
-
-    // Reads u8.
-    fn read_u8(&mut self) -> Result<u8> {
-        Ok(self.read_bytes(1)?[0])
-    }
-
-    // Reads u16.
-    fn read_u16(&mut self) -> Result<u16> {
-        let bytes = self.read_bytes(2)?;
-        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
-    }
-
-    // Reads u32.
-    fn read_u32(&mut self) -> Result<u32> {
-        let bytes = self.read_bytes(4)?;
-        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-    }
-
-    // Reads u64.
-    fn read_u64(&mut self) -> Result<u64> {
-        let bytes = self.read_bytes(8)?;
-        Ok(u64::from_le_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        ]))
-    }
-
-    // Reads bytes.
-    fn read_bytes(&mut self, len: usize) -> Result<&'a [u8]> {
-        let end = checked_add(self.pos, len)?;
-        if end > self.data.len() {
-            return Err(PsbError::new(format!(
-                "unexpected EOF at 0x{:X}, need {len} bytes",
-                self.pos
-            )));
-        }
-        let bytes = &self.data[self.pos..end];
-        self.pos = end;
-        Ok(bytes)
-    }
-
-    // Reads compact u32.
-    fn read_compact_u32(&mut self, size: u8) -> Result<u32> {
-        if size > 4 {
-            return Err(PsbError::new(format!("invalid compact u32 size: {size}")));
-        }
-        let bytes = self.read_bytes(size as usize)?;
-        Ok(unzip_u32(bytes))
-    }
-
-    // Reads signed compact.
-    fn read_signed_compact(&mut self, size: u8) -> Result<i64> {
-        if size > 8 {
-            return Err(PsbError::new(format!(
-                "invalid compact integer size: {size}"
-            )));
-        }
-        let bytes = self.read_bytes(size as usize)?;
-        Ok(unzip_i64(bytes))
-    }
-
-    // Reads typed array.
-    fn read_typed_array(&mut self) -> Result<Vec<u32>> {
-        let type_byte = self.read_u8()?;
-        self.read_array(array_size_from_type(type_byte)?)
-    }
-
-    // Reads array.
-    fn read_array(&mut self, count_size: u8) -> Result<Vec<u32>> {
-        if count_size > 8 {
-            return Err(PsbError::new(format!(
-                "invalid PSB array count size: {count_size}"
-            )));
-        }
-        let count = unzip_u64(self.read_bytes(count_size as usize)?) as usize;
-        let entry_type = self.read_u8()?;
-        if entry_type < 0x0c {
-            return Err(PsbError::new(format!(
-                "invalid PSB array entry type: 0x{entry_type:02X}"
-            )));
-        }
-        let entry_size = entry_type - 0x0c;
-        if entry_size > 4 {
-            return Err(PsbError::new(format!(
-                "unsupported PSB array entry size: {entry_size}"
-            )));
-        }
-        if entry_size == 0 {
-            return if count == 0 {
-                Ok(Vec::new())
-            } else {
-                Err(PsbError::new("non-empty PSB array with zero-width entries"))
-            };
-        }
-
-        let byte_len = checked_mul(count, entry_size as usize)?;
-        let bytes = self.read_bytes(byte_len)?;
-        let mut values = Vec::with_capacity(count);
-        for chunk in bytes.chunks(entry_size as usize) {
-            values.push(unzip_u32(chunk));
-        }
-        Ok(values)
-    }
+    Ok(values)
 }
 
 // Reads array at.
 fn read_array_at(data: &[u8], offset: u32) -> Result<Vec<u32>> {
-    let mut reader = Reader::new_at(data, offset as usize)?;
-    reader.read_typed_array()
+    let mut reader = BinaryReader::new_at(data, offset as usize)?;
+    read_typed_array(&mut reader)
 }
 
 // Loads strings.
@@ -493,7 +429,7 @@ fn unzip_u32(bytes: &[u8]) -> u32 {
     let mut out = [0u8; 4];
     let len = bytes.len().min(4);
     out[..len].copy_from_slice(&bytes[..len]);
-    u32::from_le_bytes(out)
+    BinaryReader::u32_le(&out)
 }
 
 // Expands compact integer bytes into u64.
@@ -501,7 +437,7 @@ fn unzip_u64(bytes: &[u8]) -> u64 {
     let mut out = [0u8; 8];
     let len = bytes.len().min(8);
     out[..len].copy_from_slice(&bytes[..len]);
-    u64::from_le_bytes(out)
+    BinaryReader::u64_le(&out)
 }
 
 // Expands compact integer bytes into i64.
@@ -513,7 +449,7 @@ fn unzip_i64(bytes: &[u8]) -> i64 {
     };
     let len = bytes.len().min(8);
     out[..len].copy_from_slice(&bytes[..len]);
-    i64::from_le_bytes(out)
+    BinaryReader::i64_le(&out)
 }
 
 // Performs checked arithmetic for add.
@@ -534,6 +470,13 @@ impl PsbError {
         Self {
             message: message.into(),
         }
+    }
+}
+
+impl From<std::io::Error> for PsbError {
+    // Converts a binary reader error into this parser error.
+    fn from(value: std::io::Error) -> Self {
+        Self::new(value.to_string())
     }
 }
 

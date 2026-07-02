@@ -1,9 +1,9 @@
 use super::common::{
-    RecoveryContext, ScriptJob, log_name_stage_summary, normalize_archive_path,
+    RecoveryContext, ScriptJob, log_name_stage_summary, normalize_archive_path, progress_bar,
     push_unique_candidate, recover_candidate, register_name_hint, register_name_hints_parallel,
 };
 use crate::format::FileType;
-use crate::pipeline::progress_bar;
+use crate::io::BinaryReader;
 use crate::r#struct::psb::Psb;
 use std::collections::HashSet;
 use tracing::info;
@@ -201,14 +201,14 @@ fn decode_text(data: &[u8]) -> String {
     if let Some(body) = data.strip_prefix(&[0xff, 0xfe]) {
         let words = body
             .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .map(BinaryReader::u16_le)
             .collect::<Vec<_>>();
         return String::from_utf16_lossy(&words);
     }
     if let Some(body) = data.strip_prefix(&[0xfe, 0xff]) {
         let words = body
             .chunks_exact(2)
-            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+            .map(BinaryReader::u16_be)
             .collect::<Vec<_>>();
         return String::from_utf16_lossy(&words);
     }

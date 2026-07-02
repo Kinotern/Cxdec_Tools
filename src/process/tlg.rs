@@ -1,9 +1,8 @@
 use super::common::{
     HxEntryCipher, MountedEntry, RecoveryContext, fallback_archive_path, log_name_stage_summary,
-    push_unique_candidate, read_mounted_entry, register_name_hints_parallel,
+    progress_bar, push_unique_candidate, read_mounted_entry, register_name_hints_parallel,
 };
 use crate::format::{self, FileType};
-use crate::pipeline::progress_bar;
 use crate::r#struct::tlg::Tlg;
 use std::collections::HashSet;
 use tracing::info;

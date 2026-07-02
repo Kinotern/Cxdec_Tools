@@ -1,5 +1,7 @@
 //! PackinOne raw TLG structure reader.
 
+use crate::io::BinaryReader;
+
 #[derive(Debug, Clone)]
 pub struct Tlg {
     pub header: TlgRawHeader,
@@ -59,7 +61,7 @@ impl Tlg {
             let tag = data[pos..pos + 4]
                 .try_into()
                 .expect("TLG chunk tag has fixed size");
-            let len = read_u32(&data[pos + 4..pos + 8]) as usize;
+            let len = BinaryReader::u32_le(&data[pos + 4..pos + 8]) as usize;
             pos += TlgChunk::HEADER_LEN;
             let end = pos
                 .checked_add(len)
@@ -115,8 +117,8 @@ impl TlgRawHeader {
 
         let kind = TlgRawKind::from_format(&data[3..6]);
         let color_type = data[11];
-        let width = read_u32(&data[12..16]);
-        let height = read_u32(&data[16..20]);
+        let width = BinaryReader::u32_le(&data[12..16]);
+        let height = BinaryReader::u32_le(&data[16..20]);
         Ok(Self {
             kind,
             color_type,
@@ -161,11 +163,11 @@ impl TlgRefTarget {
             return Err(TlgError::new("QREF payload is truncated"));
         }
 
-        let fingerprint = read_u32(&data[0..4]);
-        let index = read_u32(&data[4..8]);
-        let count = read_u32(&data[8..12]);
-        let name_len = read_u32(&data[12..16]) as usize;
-        if name_len % 2 != 0 {
+        let fingerprint = BinaryReader::u32_le(&data[0..4]);
+        let index = BinaryReader::u32_le(&data[4..8]);
+        let count = BinaryReader::u32_le(&data[8..12]);
+        let name_len = BinaryReader::u32_le(&data[12..16]) as usize;
+        if !name_len.is_multiple_of(2) {
             return Err(TlgError::new(
                 "QREF storage name length is not UTF-16 aligned",
             ));
@@ -179,7 +181,7 @@ impl TlgRefTarget {
 
         let words = data[16..name_end]
             .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .map(BinaryReader::u16_le)
             .collect::<Vec<_>>();
         let storage = String::from_utf16(&words)
             .map_err(|_| TlgError::new("QREF storage name is not valid UTF-16"))?;
@@ -210,11 +212,6 @@ impl std::fmt::Display for TlgError {
 }
 
 impl std::error::Error for TlgError {}
-
-// Reads u32.
-fn read_u32(data: &[u8]) -> u32 {
-    u32::from_le_bytes(data.try_into().expect("u32 input has fixed size"))
-}
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,6 @@
 //! Minimal TJS2 bytecode parser used to read structure and constant pools.
 
+use crate::io::BinaryReader;
 use std::fmt;
 
 #[derive(Debug)]
@@ -116,6 +117,29 @@ pub enum Variant {
     Unknown,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instruction {
+    pub addr: usize,
+    pub op: i32,
+    pub operands: Vec<i32>,
+    pub size: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConstValue {
+    Void,
+    NullObject,
+    InterObject(i32),
+    InterGenerator(i32),
+    String(String),
+    Octet(Vec<u8>),
+    Real(f64),
+    Byte(i8),
+    Short(i16),
+    Integer(i32),
+    Long(i64),
+}
+
 macro_rules! bail {
     ($($arg:tt)*) => {
         return Err(TjsError::new(format!($($arg)*)))
@@ -144,12 +168,99 @@ const TYPE_INTEGER: i16 = 8;
 const TYPE_LONG: i16 = 9;
 const TYPE_INTER_GENERATOR: i16 = 10;
 
+const OP_NOP: i32 = 0;
+pub const OP_CONST: i32 = 1;
+const OP_CP: i32 = 2;
+const OP_CL: i32 = 3;
+const OP_CCL: i32 = 4;
+const OP_TT: i32 = 5;
+const OP_TF: i32 = 6;
+const OP_CEQ: i32 = 7;
+const OP_CDEQ: i32 = 8;
+const OP_CLT: i32 = 9;
+const OP_CGT: i32 = 10;
+const OP_SETF: i32 = 11;
+const OP_SETNF: i32 = 12;
+const OP_LNOT: i32 = 13;
+const OP_NF: i32 = 14;
+const OP_JF: i32 = 15;
+const OP_JNF: i32 = 16;
+const OP_JMP: i32 = 17;
+const OP_INC: i32 = 18;
+const OP_INCPD: i32 = 19;
+const OP_INCPI: i32 = 20;
+const OP_INCP: i32 = 21;
+const OP_DEC: i32 = 22;
+const OP_DECPD: i32 = 23;
+const OP_DECPI: i32 = 24;
+const OP_DECP: i32 = 25;
+const OP_LOR: i32 = 26;
+const OP_LAND: i32 = 30;
+const OP_BOR: i32 = 34;
+const OP_BXOR: i32 = 38;
+const OP_BAND: i32 = 42;
+const OP_SAR: i32 = 46;
+const OP_SAL: i32 = 50;
+const OP_SR: i32 = 54;
+const OP_ADD: i32 = 58;
+const OP_SUB: i32 = 62;
+const OP_MOD: i32 = 66;
+const OP_DIV: i32 = 70;
+const OP_IDIV: i32 = 74;
+const OP_MUL: i32 = 78;
+const OP_BNOT: i32 = 82;
+const OP_TYPEOF: i32 = 83;
+const OP_TYPEOFD: i32 = 84;
+const OP_TYPEOFI: i32 = 85;
+const OP_EVAL: i32 = 86;
+const OP_EEXP: i32 = 87;
+const OP_CHKINS: i32 = 88;
+const OP_ASC: i32 = 89;
+const OP_CHR: i32 = 90;
+const OP_NUM: i32 = 91;
+const OP_CHS: i32 = 92;
+const OP_INV: i32 = 93;
+const OP_CHKINV: i32 = 94;
+const OP_INT: i32 = 95;
+const OP_REAL: i32 = 96;
+const OP_STR: i32 = 97;
+const OP_OCTET: i32 = 98;
+const OP_CALL: i32 = 99;
+pub const OP_CALLD: i32 = 100;
+const OP_CALLI: i32 = 101;
+const OP_NEW: i32 = 102;
+const OP_GPD: i32 = 103;
+const OP_SPD: i32 = 104;
+const OP_SPDE: i32 = 105;
+const OP_SPDEH: i32 = 106;
+const OP_GPI: i32 = 107;
+const OP_SPI: i32 = 108;
+const OP_SPIE: i32 = 109;
+const OP_GPDS: i32 = 110;
+pub const OP_SPDS: i32 = 111;
+const OP_GPIS: i32 = 112;
+const OP_SPIS: i32 = 113;
+const OP_SETP: i32 = 114;
+const OP_GETP: i32 = 115;
+const OP_DELD: i32 = 116;
+const OP_DELI: i32 = 117;
+const OP_SRV: i32 = 118;
+const OP_RET: i32 = 119;
+const OP_ENTRY: i32 = 120;
+const OP_EXTRY: i32 = 121;
+const OP_THROW: i32 = 122;
+pub const OP_CHGTHIS: i32 = 123;
+const OP_GLOBAL: i32 = 124;
+const OP_ADDCI: i32 = 125;
+const OP_REGMEMBER: i32 = 126;
+const OP_DEBUGGER: i32 = 127;
+
 // Loads tjs2 bytecode.
 pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
     if buf.len() < 12 {
         bail!("bytecode too small: {} bytes", buf.len());
     }
-    let mut r = Reader::new(buf);
+    let mut r = BinaryReader::new(buf);
 
     // File header: "TJS2100\0" (8 bytes) + filesize (u32)
     let file_tag = r.read_u32_le().context("read file tag")?;
@@ -191,7 +302,7 @@ pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
         bail!("DATA chunk size too small: {}", data_chunk_size);
     }
     let data_payload_size = data_chunk_size - 8;
-    let data_start = r.pos();
+    let data_start = r.position();
     let data_end = data_start
         .checked_add(data_payload_size)
         .ok_or_else(|| TjsError::new("overflow computing DATA end"))?;
@@ -203,7 +314,7 @@ pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
         );
     }
     let pools = read_data_area(&buf[data_start..data_end]).context("parse DATA area")?;
-    r.set_pos(data_end);
+    r.set_position(data_end).context("seek DATA end")?;
 
     // OBJS chunk: tag + chunk_size (includes tag+size) + payload
     let objs_tag = r.read_u32_le().context("read OBJS tag")?;
@@ -219,7 +330,7 @@ pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
         bail!("OBJS chunk size too small: {}", objs_chunk_size);
     }
     let objs_payload_size = objs_chunk_size - 8;
-    let objs_start = r.pos();
+    let objs_start = r.position();
     let objs_end = objs_start
         .checked_add(objs_payload_size)
         .ok_or_else(|| TjsError::new("overflow computing OBJS end"))?;
@@ -233,13 +344,13 @@ pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
 
     let (toplevel, objects) =
         read_objects(&buf[objs_start..objs_end], &pools).context("parse OBJS area")?;
-    r.set_pos(objs_end);
+    r.set_position(objs_end).context("seek OBJS end")?;
 
     // No extra trailing bytes are expected in krkrz's exporter.
-    if r.pos() != buf.len() {
+    if r.position() != buf.len() {
         bail!(
             "unexpected trailing bytes: pos={}, file={}",
-            r.pos(),
+            r.position(),
             buf.len()
         );
     }
@@ -253,7 +364,7 @@ pub fn load_tjs2_bytecode(buf: &[u8]) -> Result<Tjs2File> {
 
 // Reads data area.
 fn read_data_area(payload: &[u8]) -> Result<ConstPools> {
-    let mut r = Reader::new(payload);
+    let mut r = BinaryReader::new(payload);
     let mut pools = ConstPools::default();
 
     // byte
@@ -334,10 +445,10 @@ fn read_data_area(payload: &[u8]) -> Result<ConstPools> {
         r.align4().context("DATA.octets.align4")?;
     }
 
-    if r.pos() != payload.len() {
+    if r.position() != payload.len() {
         bail!(
             "DATA: payload not fully consumed: pos={}, payload={}",
-            r.pos(),
+            r.position(),
             payload.len()
         );
     }
@@ -347,7 +458,7 @@ fn read_data_area(payload: &[u8]) -> Result<ConstPools> {
 
 // Reads objects.
 fn read_objects(payload: &[u8], pools: &ConstPools) -> Result<(i32, Vec<Tjs2Object>)> {
-    let mut r = Reader::new(payload);
+    let mut r = BinaryReader::new(payload);
 
     let toplevel = r.read_i32_le().context("OBJS.toplevel")?;
     let objcount = r.read_i32_le().context("OBJS.objcount")?;
@@ -496,15 +607,321 @@ fn read_objects(payload: &[u8], pools: &ConstPools) -> Result<(i32, Vec<Tjs2Obje
         });
     }
 
-    if r.pos() != payload.len() {
+    if r.position() != payload.len() {
         bail!(
             "OBJS: payload not fully consumed: pos={}, payload={}",
-            r.pos(),
+            r.position(),
             payload.len()
         );
     }
 
     Ok((toplevel, objects))
+}
+
+// Decodes VM instructions from an object code stream.
+pub fn decode_instructions(code: &[i32]) -> Vec<Instruction> {
+    let mut instructions = Vec::new();
+    let mut pos = 0usize;
+    while pos < code.len() {
+        let size = instruction_size(code, pos);
+        let end = pos.saturating_add(size).min(code.len());
+        let operands = if end > pos + 1 {
+            code[pos + 1..end].to_vec()
+        } else {
+            Vec::new()
+        };
+        instructions.push(Instruction {
+            addr: pos,
+            op: code[pos],
+            operands,
+            size: end - pos,
+        });
+        pos = end.max(pos + 1);
+    }
+    instructions
+}
+
+// Returns the encoded VM instruction size in i16 words.
+fn instruction_size(code: &[i32], pos: usize) -> usize {
+    if pos >= code.len() {
+        return 1;
+    }
+
+    let op = code[pos];
+    if !(OP_NOP..=OP_DEBUGGER).contains(&op) {
+        return 1;
+    }
+
+    if matches!(
+        op,
+        OP_NOP | OP_NF | OP_RET | OP_EXTRY | OP_REGMEMBER | OP_DEBUGGER
+    ) {
+        return 1;
+    }
+
+    if matches!(
+        op,
+        OP_TT
+            | OP_TF
+            | OP_SETF
+            | OP_SETNF
+            | OP_LNOT
+            | OP_BNOT
+            | OP_ASC
+            | OP_CHR
+            | OP_NUM
+            | OP_CHS
+            | OP_CL
+            | OP_INV
+            | OP_CHKINV
+            | OP_TYPEOF
+            | OP_EVAL
+            | OP_EEXP
+            | OP_INT
+            | OP_REAL
+            | OP_STR
+            | OP_OCTET
+            | OP_JF
+            | OP_JNF
+            | OP_JMP
+            | OP_SRV
+            | OP_THROW
+            | OP_GLOBAL
+            | OP_INC
+            | OP_DEC
+    ) {
+        return 2;
+    }
+
+    if matches!(
+        op,
+        OP_CONST
+            | OP_CP
+            | OP_CEQ
+            | OP_CDEQ
+            | OP_CLT
+            | OP_CGT
+            | OP_CHKINS
+            | OP_CHGTHIS
+            | OP_ADDCI
+            | OP_CCL
+            | OP_ENTRY
+            | OP_SETP
+            | OP_GETP
+            | OP_INCP
+            | OP_DECP
+    ) {
+        return 3;
+    }
+
+    for base in [
+        OP_LOR, OP_LAND, OP_BOR, OP_BXOR, OP_BAND, OP_SAR, OP_SAL, OP_SR, OP_ADD, OP_SUB, OP_MOD,
+        OP_DIV, OP_IDIV, OP_MUL,
+    ] {
+        if op == base {
+            return 3;
+        }
+        if op == base + 1 || op == base + 2 {
+            return 5;
+        }
+        if op == base + 3 {
+            return 4;
+        }
+    }
+
+    if matches!(
+        op,
+        OP_INCPD
+            | OP_DECPD
+            | OP_INCPI
+            | OP_DECPI
+            | OP_GPD
+            | OP_GPDS
+            | OP_GPI
+            | OP_GPIS
+            | OP_SPD
+            | OP_SPDE
+            | OP_SPDEH
+            | OP_SPDS
+            | OP_SPI
+            | OP_SPIE
+            | OP_SPIS
+            | OP_DELD
+            | OP_DELI
+            | OP_TYPEOFD
+            | OP_TYPEOFI
+    ) {
+        return 4;
+    }
+
+    if op == OP_CALL || op == OP_NEW {
+        return call_instruction_size(code, pos, 3, 4, 5);
+    }
+    if op == OP_CALLD || op == OP_CALLI {
+        return call_instruction_size(code, pos, 4, 5, 6);
+    }
+
+    1
+}
+
+// Returns the encoded size of CALL/NEW/CALLD/CALLI instructions.
+fn call_instruction_size(
+    code: &[i32],
+    pos: usize,
+    argc_index: usize,
+    fixed_base: usize,
+    expand_base: usize,
+) -> usize {
+    let Some(&argc) = code.get(pos + argc_index) else {
+        return fixed_base;
+    };
+    if argc == -1 {
+        fixed_base
+    } else if argc == -2 {
+        let Some(&real_argc) = code.get(pos + argc_index + 1) else {
+            return expand_base;
+        };
+        expand_base + real_argc.max(0) as usize * 2
+    } else {
+        fixed_base + argc.max(0) as usize
+    }
+}
+
+// Updates the small constant propagation state for disassembly analysis.
+pub fn apply_const_flow(
+    object: &Tjs2Object,
+    pools: &ConstPools,
+    instr: &Instruction,
+    regs: &mut Vec<Option<ConstValue>>,
+) {
+    match instr.op {
+        OP_CONST if instr.operands.len() >= 2 => {
+            let dst = instr.operands[0];
+            let value = object_data(object, instr.operands[1])
+                .and_then(|variant| const_value(variant, pools));
+            set_reg(regs, dst, value);
+        }
+        OP_CP if instr.operands.len() >= 2 => {
+            let dst = instr.operands[0];
+            let value = reg(regs, instr.operands[1]).cloned();
+            set_reg(regs, dst, value);
+        }
+        OP_CL | OP_GLOBAL if !instr.operands.is_empty() => {
+            set_reg(regs, instr.operands[0], None);
+        }
+        OP_ADD if instr.operands.len() >= 2 => {
+            let dst = instr.operands[0];
+            let value = match (reg(regs, instr.operands[0]), reg(regs, instr.operands[1])) {
+                (Some(ConstValue::String(left)), Some(ConstValue::String(right))) => {
+                    Some(ConstValue::String(format!("{left}{right}")))
+                }
+                _ => None,
+            };
+            set_reg(regs, dst, value);
+        }
+        _ => {
+            if let Some(dst) = instruction_dst(instr) {
+                set_reg(regs, dst, None);
+            }
+        }
+    }
+}
+
+// Reads object-local vdata by index.
+pub fn object_data(object: &Tjs2Object, index: i32) -> Option<&Variant> {
+    if index < 0 {
+        None
+    } else {
+        object.data.get(index as usize)
+    }
+}
+
+// Resolves object-local vdata to a constant value.
+fn const_value(variant: &Variant, pools: &ConstPools) -> Option<ConstValue> {
+    Some(match variant {
+        Variant::Void => ConstValue::Void,
+        Variant::NullObject => ConstValue::NullObject,
+        Variant::InterObject(index) => ConstValue::InterObject(*index),
+        Variant::InterGenerator(index) => ConstValue::InterGenerator(*index),
+        Variant::String(index) => ConstValue::String(pools.strings.get(*index as usize)?.clone()),
+        Variant::Octet(index) => ConstValue::Octet(pools.octets.get(*index as usize)?.clone()),
+        Variant::Real(index) => ConstValue::Real(*pools.doubles.get(*index as usize)?),
+        Variant::Byte(index) => ConstValue::Byte(*pools.bytes.get(*index as usize)?),
+        Variant::Short(index) => ConstValue::Short(*pools.shorts.get(*index as usize)?),
+        Variant::Integer(index) => ConstValue::Integer(*pools.ints.get(*index as usize)?),
+        Variant::Long(index) => ConstValue::Long(*pools.longs.get(*index as usize)?),
+        Variant::Unknown => return None,
+    })
+}
+
+// Returns a propagated register value.
+pub fn reg(regs: &[Option<ConstValue>], index: i32) -> Option<&ConstValue> {
+    if index < 0 {
+        None
+    } else {
+        regs.get(index as usize)?.as_ref()
+    }
+}
+
+// Sets a propagated register value.
+fn set_reg(regs: &mut Vec<Option<ConstValue>>, index: i32, value: Option<ConstValue>) {
+    if index < 0 {
+        return;
+    }
+    let index = index as usize;
+    if regs.len() <= index {
+        regs.resize(index + 1, None);
+    }
+    regs[index] = value;
+}
+
+// Returns the destination register for instructions that overwrite one.
+fn instruction_dst(instr: &Instruction) -> Option<i32> {
+    if instr.operands.is_empty() {
+        return None;
+    }
+    match instr.op {
+        OP_TT
+        | OP_TF
+        | OP_SETF
+        | OP_SETNF
+        | OP_LNOT
+        | OP_BNOT
+        | OP_ASC
+        | OP_CHR
+        | OP_NUM
+        | OP_CHS
+        | OP_INV
+        | OP_CHKINV
+        | OP_TYPEOF
+        | OP_EVAL
+        | OP_EEXP
+        | OP_INT
+        | OP_REAL
+        | OP_STR
+        | OP_OCTET
+        | OP_INC
+        | OP_DEC
+        | OP_CEQ
+        | OP_CDEQ
+        | OP_CLT
+        | OP_CGT
+        | OP_CHKINS
+        | OP_INCP
+        | OP_DECP
+        | OP_LOR..=OP_MUL
+        | OP_TYPEOFD
+        | OP_TYPEOFI
+        | OP_GPD
+        | OP_GPDS
+        | OP_GPI
+        | OP_GPIS
+        | OP_CALL
+        | OP_CALLD
+        | OP_CALLI
+        | OP_NEW => Some(instr.operands[0]),
+        _ => None,
+    }
 }
 
 // Handles u32 to 4cc behavior.
@@ -515,80 +932,4 @@ fn u32_to_4cc(x: u32) -> [u8; 4] {
         ((x >> 16) & 0xff) as u8,
         ((x >> 24) & 0xff) as u8,
     ]
-}
-
-struct Reader<'a> {
-    buf: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Reader<'a> {
-    // Creates a new value for this type.
-    fn new(buf: &'a [u8]) -> Self {
-        Self { buf, pos: 0 }
-    }
-    // Handles pos behavior.
-    fn pos(&self) -> usize {
-        self.pos
-    }
-    // Sets pos.
-    fn set_pos(&mut self, pos: usize) {
-        self.pos = pos;
-    }
-
-    // Reads bytes.
-    fn read_bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .ok_or_else(|| TjsError::new("overflow"))?;
-        if end > self.buf.len() {
-            bail!("failed to fill whole buffer");
-        }
-        let out = &self.buf[self.pos..end];
-        self.pos = end;
-        Ok(out)
-    }
-
-    // Reads u16 le.
-    fn read_u16_le(&mut self) -> Result<u16> {
-        let b = self.read_bytes(2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-    // Reads i16 le.
-    fn read_i16_le(&mut self) -> Result<i16> {
-        Ok(self.read_u16_le()? as i16)
-    }
-
-    // Reads u32 le.
-    fn read_u32_le(&mut self) -> Result<u32> {
-        let b = self.read_bytes(4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    // Reads i32 le.
-    fn read_i32_le(&mut self) -> Result<i32> {
-        Ok(self.read_u32_le()? as i32)
-    }
-
-    // Reads u64 le.
-    fn read_u64_le(&mut self) -> Result<u64> {
-        let b = self.read_bytes(8)?;
-        Ok(u64::from_le_bytes([
-            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-        ]))
-    }
-    // Reads i64 le.
-    fn read_i64_le(&mut self) -> Result<i64> {
-        Ok(self.read_u64_le()? as i64)
-    }
-
-    // Handles align4 behavior.
-    fn align4(&mut self) -> Result<()> {
-        let rem = self.pos & 3;
-        if rem != 0 {
-            let pad = 4 - rem;
-            let _ = self.read_bytes(pad)?;
-        }
-        Ok(())
-    }
 }

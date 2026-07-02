@@ -1,9 +1,9 @@
 use super::common::{
     HxEntryCipher, MountedEntry, RecoveryContext, ScriptJob, archive_name, log_name_stage_summary,
-    mounted_archive_path, read_mounted_entry, register_name_hints_parallel,
+    mounted_archive_path, progress_bar, read_mounted_entry, register_name_hints_parallel,
 };
 use crate::format::{self, FileType};
-use crate::pipeline::progress_bar;
+use crate::io::BinaryReader;
 use crate::r#struct::tjs::load_tjs2_bytecode;
 use std::collections::HashSet;
 use tracing::info;
@@ -205,14 +205,14 @@ fn decode_plain_text(data: &[u8]) -> Option<String> {
     if let Some(body) = data.strip_prefix(&[0xff, 0xfe]) {
         let words = body
             .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .map(BinaryReader::u16_le)
             .collect::<Vec<_>>();
         return Some(String::from_utf16_lossy(&words));
     }
     if let Some(body) = data.strip_prefix(&[0xfe, 0xff]) {
         let words = body
             .chunks_exact(2)
-            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+            .map(BinaryReader::u16_be)
             .collect::<Vec<_>>();
         return Some(String::from_utf16_lossy(&words));
     }

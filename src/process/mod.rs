@@ -4,6 +4,7 @@ use crate::format::{self, FileType};
 
 pub(crate) mod common;
 pub mod dump;
+pub(crate) mod exe;
 pub(crate) mod pbd;
 pub(crate) mod scn;
 mod script;

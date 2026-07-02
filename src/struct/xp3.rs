@@ -1,6 +1,7 @@
 //! KiriKiri XP3 archive reader.
 
 use crate::crypto::hxv4_compute::{HxEntryInfo, read_hx_index};
+use crate::io::{BinaryIo, BinaryReader};
 use flate2::read::ZlibDecoder;
 use std::collections::HashMap;
 use std::fs::File;
@@ -54,10 +55,17 @@ pub struct Xp3HxIndexKey {
     pub key2: Vec<u8>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Xp3HxDerivedIndexKeys {
+    pub default: Xp3HxIndexKey,
+    pub alternate: Xp3HxIndexKey,
+}
+
 pub struct Xp3HxOptions {
     pub index_key1: Option<Vec<u8>>,
     pub index_key2: Option<Vec<u8>>,
     pub index_key_dict: HashMap<String, Xp3HxIndexKey>,
+    pub derived_index_keys: Option<Xp3HxDerivedIndexKeys>,
     pub names_file: Option<PathBuf>,
 }
 
@@ -128,14 +136,14 @@ impl Xp3Archive {
             return Err(invalid("not an XP3 archive"));
         }
         let mut dir_offset = base_offset
-            .checked_add(read_i64_at(&mut file, base_offset + 0x0b)? as u64)
+            .checked_add(BinaryIo::read_i64_le_at(&mut file, base_offset + 0x0b)? as u64)
             .ok_or_else(|| invalid("XP3 index offset overflow"))?;
         if dir_offset < HEADER_SIZE as u64 || dir_offset >= file_len {
             return Err(invalid("XP3 index offset outside file"));
         }
-        if read_u32_at(&mut file, dir_offset)? == CONTINUATION_MARKER {
+        if BinaryIo::read_u32_le_at(&mut file, dir_offset)? == CONTINUATION_MARKER {
             dir_offset = base_offset
-                .checked_add(read_i64_at(&mut file, dir_offset + 9)? as u64)
+                .checked_add(BinaryIo::read_i64_le_at(&mut file, dir_offset + 9)? as u64)
                 .ok_or_else(|| invalid("XP3 continuation offset overflow"))?;
             if dir_offset < HEADER_SIZE as u64 || dir_offset >= file_len {
                 return Err(invalid("XP3 continuation offset outside file"));
@@ -275,8 +283,8 @@ fn parse_index(
     let mut hx_entry_info: Option<HashMap<String, HxEntryInfo>> = None;
     while (cur.position() as usize) < index.len() {
         let entry_start = cur.position();
-        let signature = read_u32(&mut cur)?;
-        let entry_size = read_i64(&mut cur)?;
+        let signature = BinaryIo::read_u32_le(&mut cur)?;
+        let entry_size = BinaryIo::read_i64_le(&mut cur)?;
         if entry_size < 0 {
             return Err(invalid("negative XP3 index entry size"));
         }
@@ -331,8 +339,8 @@ fn parse_file_entry(
 ) -> std::io::Result<Option<Xp3Entry>> {
     let mut entry = PartialEntry::default();
     while cur.position() < next_entry_pos {
-        let section = read_u32(cur)?;
-        let mut section_size = read_i64(cur)?;
+        let section = BinaryIo::read_u32_le(cur)?;
+        let mut section_size = BinaryIo::read_i64_le(cur)?;
         if section_size < 0 {
             return Err(invalid("negative XP3 section size"));
         }
@@ -351,7 +359,7 @@ fn parse_file_entry(
             SIG_SEGM => {
                 parse_segment_section(cur, section_size as u64, &mut entry, base_offset, file_len)?
             }
-            SIG_ADLR if section_size == 4 => entry.hash = read_u32(cur)?,
+            SIG_ADLR if section_size == 4 => entry.hash = BinaryIo::read_u32_le(cur)?,
             _ => {}
         }
         cur.set_position(next_section_pos);
@@ -413,9 +421,9 @@ fn read_hxv4_section(
     if next_entry_pos.saturating_sub(cur.position()) < 14 {
         return Ok(None);
     }
-    let raw_offset = read_i64(cur)?;
-    let size = read_u32(cur)? as u64;
-    let _flags = read_i16(cur)?;
+    let raw_offset = BinaryIo::read_i64_le(cur)?;
+    let size = BinaryIo::read_u32_le(cur)? as u64;
+    let flags = BinaryIo::read_i16_le(cur)?;
     if raw_offset < 0 {
         return Ok(None);
     }
@@ -425,7 +433,14 @@ fn read_hxv4_section(
     if offset > file_len || offset.saturating_add(size) > file_len {
         return Ok(None);
     }
-    let (index_key1, index_key2) = if let Some(key) = options.index_key_dict.get(archive_name) {
+    let (index_key1, index_key2) = if let Some(keys) = &options.derived_index_keys {
+        let key = if flags & 1 == 0 {
+            &keys.default
+        } else {
+            &keys.alternate
+        };
+        (key.key1.as_slice(), key.key2.as_slice())
+    } else if let Some(key) = options.index_key_dict.get(archive_name) {
         (key.key1.as_slice(), key.key2.as_slice())
     } else {
         let (Some(index_key1), Some(index_key2)) =
@@ -438,10 +453,7 @@ fn read_hxv4_section(
     file.seek(SeekFrom::Start(offset))?;
     let mut data = vec![0u8; size as usize];
     file.read_exact(&mut data)?;
-    match read_hx_index(&data, index_key1, index_key2, options.names_file.as_deref()) {
-        Ok(index) => Ok(Some(index)),
-        Err(_) => Ok(None),
-    }
+    read_hx_index(&data, index_key1, index_key2, options.names_file.as_deref()).map(Some)
 }
 
 // Parses info section.
@@ -454,9 +466,9 @@ fn parse_info_section(
     if section_size < 22 {
         return Err(invalid("XP3 info section too small"));
     }
-    entry.is_encrypted = read_u32(cur)? != 0;
-    let file_size = read_i64(cur)?;
-    let packed_size = read_i64(cur)?;
+    entry.is_encrypted = BinaryIo::read_u32_le(cur)? != 0;
+    let file_size = BinaryIo::read_i64_le(cur)?;
+    let packed_size = BinaryIo::read_i64_le(cur)?;
     if file_size < 0 || packed_size < 0 {
         return Err(invalid("negative XP3 file size"));
     }
@@ -478,10 +490,10 @@ fn parse_segment_section(
 ) -> std::io::Result<()> {
     let count = section_size / SEGMENT_RECORD_SIZE;
     for _ in 0..count {
-        let compressed = read_i32(cur)? != 0;
-        let raw_offset = read_i64(cur)?;
-        let size = read_i64(cur)?;
-        let packed_size = read_i64(cur)?;
+        let compressed = BinaryIo::read_i32_le(cur)? != 0;
+        let raw_offset = BinaryIo::read_i64_le(cur)?;
+        let size = BinaryIo::read_i64_le(cur)?;
+        let packed_size = BinaryIo::read_i64_le(cur)?;
         if raw_offset < 0 || size < 0 || packed_size < 0 {
             return Err(invalid("negative XP3 segment field"));
         }
@@ -511,8 +523,8 @@ fn parse_filename_map_entry(
     if next_entry_pos.saturating_sub(cur.position()) < 6 {
         return Ok(());
     }
-    let hash = read_u32(cur)?;
-    let name_size = read_i16(cur)?;
+    let hash = BinaryIo::read_u32_le(cur)?;
+    let name_size = BinaryIo::read_i16_le(cur)?;
     if name_size <= 0 {
         return Ok(());
     }
@@ -531,7 +543,7 @@ fn read_index(file: &mut File, dir_offset: u64) -> std::io::Result<Vec<u8>> {
     file.read_exact(&mut ty)?;
     match ty[0] {
         INDEX_UNCOMPRESSED => {
-            let size = read_i64(file)?;
+            let size = BinaryIo::read_i64_le(file)?;
             if size < 0 {
                 return Err(invalid("negative XP3 index size"));
             }
@@ -540,8 +552,8 @@ fn read_index(file: &mut File, dir_offset: u64) -> std::io::Result<Vec<u8>> {
             Ok(data)
         }
         INDEX_COMPRESSED => {
-            let packed_size = read_i64(file)?;
-            let unpacked_size = read_i64(file)?;
+            let packed_size = BinaryIo::read_i64_le(file)?;
+            let unpacked_size = BinaryIo::read_i64_le(file)?;
             if packed_size < 0 || unpacked_size < 0 {
                 return Err(invalid("negative XP3 compressed index size"));
             }
@@ -579,7 +591,7 @@ fn find_xp3_base(file: &mut File, file_len: u64) -> std::io::Result<Option<u64>>
 
 // Reads UTF-16 name.
 fn read_utf16_name<R: Read>(reader: &mut R) -> std::io::Result<String> {
-    let name_size = read_i16(reader)?;
+    let name_size = BinaryIo::read_i16_le(reader)?;
     if name_size <= 0 || name_size > 0x100 {
         return Err(invalid("invalid XP3 filename length"));
     }
@@ -588,12 +600,7 @@ fn read_utf16_name<R: Read>(reader: &mut R) -> std::io::Result<String> {
 
 // Reads UTF-16 chars.
 fn read_utf16_chars<R: Read>(reader: &mut R, len: usize) -> std::io::Result<String> {
-    let mut chars = Vec::with_capacity(len);
-    for _ in 0..len {
-        let mut b = [0u8; 2];
-        reader.read_exact(&mut b)?;
-        chars.push(u16::from_le_bytes(b));
-    }
+    let chars = BinaryIo::read_utf16_units_le(reader, len)?;
     String::from_utf16(&chars).map_err(|_| invalid("invalid UTF-16 filename"))
 }
 
@@ -601,7 +608,7 @@ fn read_utf16_chars<R: Read>(reader: &mut R, len: usize) -> std::io::Result<Stri
 fn zlib(data: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut decoder = ZlibDecoder::new(data);
     let mut out = Vec::new();
-    decoder.read_to_end(&mut out)?;
+    decoder.read_to_end(&mut out).unwrap();
     Ok(out)
 }
 
@@ -625,46 +632,6 @@ fn md5_utf16_lower_hex(text: &str) -> String {
     }
     let digest = md5(&bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-// Reads u32 at.
-fn read_u32_at(file: &mut File, offset: u64) -> std::io::Result<u32> {
-    file.seek(SeekFrom::Start(offset))?;
-    read_u32(file)
-}
-
-// Reads i64 at.
-fn read_i64_at(file: &mut File, offset: u64) -> std::io::Result<i64> {
-    file.seek(SeekFrom::Start(offset))?;
-    read_i64(file)
-}
-
-// Reads u32.
-fn read_u32<R: Read>(reader: &mut R) -> std::io::Result<u32> {
-    let mut b = [0u8; 4];
-    reader.read_exact(&mut b)?;
-    Ok(u32::from_le_bytes(b))
-}
-
-// Reads i32.
-fn read_i32<R: Read>(reader: &mut R) -> std::io::Result<i32> {
-    let mut b = [0u8; 4];
-    reader.read_exact(&mut b)?;
-    Ok(i32::from_le_bytes(b))
-}
-
-// Reads i16.
-fn read_i16<R: Read>(reader: &mut R) -> std::io::Result<i16> {
-    let mut b = [0u8; 2];
-    reader.read_exact(&mut b)?;
-    Ok(i16::from_le_bytes(b))
-}
-
-// Reads i64.
-fn read_i64<R: Read>(reader: &mut R) -> std::io::Result<i64> {
-    let mut b = [0u8; 8];
-    reader.read_exact(&mut b)?;
-    Ok(i64::from_le_bytes(b))
 }
 
 // Creates an invalid-data I/O error with the provided message.
@@ -761,7 +728,7 @@ fn md5(msg: &[u8]) -> [u8; 16] {
     for chunk in data.chunks_exact(64) {
         let mut m = [0u32; 16];
         for i in 0..16 {
-            m[i] = u32::from_le_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
+            m[i] = BinaryReader::u32_le(&chunk[i * 4..i * 4 + 4]);
         }
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {

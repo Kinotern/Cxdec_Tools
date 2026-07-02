@@ -1,3 +1,4 @@
+use crate::io::BinaryReader;
 use flate2::read::ZlibDecoder;
 use std::io::Read;
 
@@ -18,7 +19,7 @@ fn decrypt_type0(body: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(body.len() + 2);
     out.extend_from_slice(&[0xff, 0xfe]);
     for chunk in body.chunks_exact(2) {
-        let mut c = u16::from_le_bytes([chunk[0], chunk[1]]);
+        let mut c = BinaryReader::u16_le(chunk);
         if c >= 0x20 {
             c ^= ((c & 0x00fe) << 8) ^ 1;
             out.extend_from_slice(&c.to_le_bytes());
@@ -32,7 +33,7 @@ fn decrypt_type1(body: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(body.len() + 2);
     out.extend_from_slice(&[0xff, 0xfe]);
     for chunk in body.chunks_exact(2) {
-        let c = u16::from_le_bytes([chunk[0], chunk[1]]);
+        let c = BinaryReader::u16_le(chunk);
         let c = ((c & 0xaaaa) >> 1) | ((c & 0x5555) << 1);
         out.extend_from_slice(&c.to_le_bytes());
     }
@@ -46,6 +47,6 @@ fn decompress_type2(body: &[u8]) -> Option<Vec<u8>> {
     }
     let mut decoder = ZlibDecoder::new(&body[16..]);
     let mut out = Vec::new();
-    decoder.read_to_end(&mut out).ok()?;
+    decoder.read_to_end(&mut out).unwrap();
     Some(out)
 }

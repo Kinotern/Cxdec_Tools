@@ -1,16 +1,11 @@
 use crate::crypto::cx_hash::{file_hash, path_hash};
-use crate::crypto::exe_resource::{
-    EXE_IMAGE_BASE, EXE_RESOURCE_SALT_SIZE, EXE_RESOURCE_SALT_VA, STARTUP_FILTER_PATH,
-    STARTUP_RESOURCE_NAME, decrypt_resource,
-};
 use crate::crypto::hxv4_compute::HxFilter;
 use crate::crypto::hxv4_shellcode::CxEncryption;
 use crate::format::FileType;
 use crate::game::{CryptVariant, GameScheme};
 use crate::process;
 use crate::r#struct::xp3::{Xp3Archive, Xp3Cipher, Xp3Entry, sanitize};
-use pelite::resources::Name;
-use pelite::{FileMap, PeFile};
+use indicatif::{ProgressBar, ProgressStyle};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tracing::info;
@@ -19,6 +14,18 @@ use tracing::info;
 pub struct MountedEntry {
     pub archive_index: usize,
     pub entry_index: usize,
+}
+
+// Builds a progress bar with the project-wide display style.
+pub fn progress_bar(len: usize) -> ProgressBar {
+    let pb = ProgressBar::new(len as u64);
+    let style = ProgressStyle::with_template(
+        "{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} {per_sec} ETA {eta}",
+    )
+    .unwrap()
+    .progress_chars("=> ");
+    pb.set_style(style);
+    pb
 }
 
 #[derive(Debug, Clone)]
@@ -67,7 +74,7 @@ pub struct RecoveryContext<'a> {
     pub index: HashMap<(Vec<u8>, Vec<u8>), Vec<MountedEntry>>,
     pub archives: Vec<Xp3Archive>,
     pub cx: CxEncryption,
-    pub scheme: &'static GameScheme,
+    pub scheme: &'a GameScheme,
     pub written: HashSet<String>,
     pub found_entries: HashSet<(usize, usize)>,
     pub known_dirs: HashMap<Vec<u8>, String>,
@@ -82,7 +89,7 @@ impl<'a> RecoveryContext<'a> {
         output: &'a Path,
         archives: Vec<Xp3Archive>,
         cx: CxEncryption,
-        scheme: &'static GameScheme,
+        scheme: &'a GameScheme,
     ) -> Self {
         let stats = Stats {
             mounted_archives: archives.len(),
@@ -224,26 +231,6 @@ pub fn mount_archives(
     Ok(archives)
 }
 
-// Reads EXE startup.
-pub fn read_exe_startup(exe: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let map = FileMap::open(exe)?;
-    let pe = PeFile::from_bytes(&map)?;
-    let salt_rva = EXE_RESOURCE_SALT_VA
-        .checked_sub(EXE_IMAGE_BASE)
-        .ok_or("invalid EXE salt VA")?;
-    let salt = pe.derva_slice::<u8>(salt_rva, EXE_RESOURCE_SALT_SIZE)?;
-    let resources = pe.resources()?;
-    let resource = resources.find_resource(&[
-        Name::Id(pelite::image::RT_RCDATA as u32),
-        Name::Str(STARTUP_RESOURCE_NAME),
-    ])?;
-    let startup = decrypt_resource(resource, STARTUP_FILTER_PATH, salt);
-    if !startup.starts_with(b"TJS2100\0") {
-        return Err("decrypted STARTUP.TJS is not TJS2100 bytecode".into());
-    }
-    Ok(startup)
-}
-
 // Recovers candidate.
 pub fn recover_candidate(
     candidate: &str,
@@ -286,7 +273,7 @@ pub fn recover_remaining_entries(
         })
         .sum::<usize>();
     info!("recover remaining entries");
-    let pb = crate::pipeline::progress_bar(total_remaining);
+    let pb = progress_bar(total_remaining);
     for archive_index in 0..ctx.archives.len() {
         let entry_count = ctx.archives[archive_index].entries.len();
         for entry_index in 0..entry_count {
@@ -586,7 +573,7 @@ where
             .count(),
     };
     info!(stage = %label, "hash stage");
-    let pb = crate::pipeline::progress_bar(stats.dir_hashes);
+    let pb = progress_bar(stats.dir_hashes);
     if records.is_empty() {
         pb.finish_and_clear();
         info!(stage = %label, names = 0usize, "hash stage done");

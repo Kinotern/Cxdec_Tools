@@ -1,6 +1,7 @@
 //! KiriKiri HxV4 pure computation layer.
 
 use crate::crypto::hxv4_shellcode::{CxEncryption, CxError};
+use crate::io::{BinaryIo, BinaryReader, BinaryWriter};
 use flate2::read::ZlibDecoder;
 use std::collections::HashMap;
 use std::io::Read;
@@ -105,11 +106,11 @@ impl HxFilterKey {
 
         let k3 = derivation.derive_pair(header_key_seed as u32)?;
         let mut header = !pack_pair(k3);
-        write_be_u64(header, &mut result.header_key[..8]);
+        BinaryWriter::u64_be(header, &mut result.header_key[..8]);
 
         let k4 = derivation.derive_pair(header as u32)?;
         header = !pack_pair(k4);
-        write_be_u64(header, &mut result.header_key[8..]);
+        BinaryWriter::u64_be(header, &mut result.header_key[8..]);
 
         Ok(result)
     }
@@ -254,7 +255,8 @@ impl HxChachaDecryptor {
         let transformed = transform_state(&self.state);
         let mut out = [0u8; HX_CHACHA_BLOCK_LEN];
         for i in (0..HX_CHACHA_BLOCK_LEN).step_by(4) {
-            let value = read_u32(&self.state, i).wrapping_add(read_u32(&transformed, i));
+            let value = BinaryReader::u32_le_at(&self.state, i)
+                .wrapping_add(BinaryReader::u32_le_at(&transformed, i));
             out[i..i + 4].copy_from_slice(&value.to_le_bytes());
         }
         increment_counter(&mut self.state[48..56]);
@@ -294,7 +296,7 @@ pub fn read_hx_index(
 
     let mut decoder = ZlibDecoder::new(&decrypted[4..]);
     let mut index = Vec::new();
-    decoder.read_to_end(&mut index)?;
+    decoder.read_to_end(&mut index).unwrap();
 
     let mut cursor = std::io::Cursor::new(index.as_slice());
     let root = read_index_object(&mut cursor)?;
@@ -351,11 +353,6 @@ fn pack_pair(pair: (u32, u32)) -> u64 {
     pair.0 as u64 | ((pair.1 as u64) << 32)
 }
 
-// Writes be u64.
-fn write_be_u64(value: u64, out: &mut [u8]) {
-    out.copy_from_slice(&value.to_be_bytes());
-}
-
 // Decrypts header key.
 fn decrypt_header_key(position: u64, buffer: &mut [u8], key: &[u8; HX_HEADER_KEY_LEN]) {
     if position >= HX_HEADER_KEY_LEN as u64 {
@@ -379,16 +376,6 @@ fn xor_position(buffer: &mut [u8], position: u64, key_position: u64, key: u8) {
     }
 }
 
-// Reads u32.
-fn read_u32(data: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
-}
-
-// Writes u32.
-fn write_u32(value: u32, data: &mut [u8], offset: usize) {
-    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
 // Handles quarter behavior.
 fn quarter(a: &mut u32, b: &mut u32, c: &mut u32, d: &mut u32) {
     *a = a.wrapping_add(*b);
@@ -405,14 +392,14 @@ fn quarter(a: &mut u32, b: &mut u32, c: &mut u32, d: &mut u32) {
 fn transform_state(state: &[u8; HX_CHACHA_BLOCK_LEN]) -> [u8; HX_CHACHA_BLOCK_LEN] {
     let mut z = [0u32; 16];
     for (i, slot) in z.iter_mut().enumerate() {
-        *slot = read_u32(state, i * 4);
+        *slot = BinaryReader::u32_le_at(state, i * 4);
     }
 
     z = chacha_transform_words(z, 10);
 
     let mut out = [0u8; HX_CHACHA_BLOCK_LEN];
     for (i, value) in z.into_iter().enumerate() {
-        write_u32(value, &mut out, i * 4);
+        BinaryWriter::u32_le_at(value, &mut out, i * 4);
     }
     out
 }
@@ -494,9 +481,9 @@ fn read_index_object<R: Read>(reader: &mut R) -> std::io::Result<HxIndexValue> {
             Ok(HxIndexValue::String)
         }
         0x03 => Ok(HxIndexValue::Bytes(read_index_bytes(reader)?)),
-        0x04 | 0x05 => Ok(HxIndexValue::Integer(read_index_i64(reader)?)),
+        0x04 | 0x05 => Ok(HxIndexValue::Integer(BinaryIo::read_i64_be(reader)?)),
         0x81 => {
-            let count = read_index_i32(reader)?;
+            let count = BinaryIo::read_i32_be(reader)?;
             if count < 0 {
                 return Err(invalid("negative Hx array length"));
             }
@@ -507,7 +494,7 @@ fn read_index_object<R: Read>(reader: &mut R) -> std::io::Result<HxIndexValue> {
             Ok(HxIndexValue::Array(values))
         }
         0xc1 => {
-            let count = read_index_i32(reader)?;
+            let count = BinaryIo::read_i32_be(reader)?;
             if count < 0 {
                 return Err(invalid("negative Hx dictionary length"));
             }
@@ -525,7 +512,7 @@ fn read_index_object<R: Read>(reader: &mut R) -> std::io::Result<HxIndexValue> {
 
 // Reads index bytes.
 fn read_index_bytes<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {
-    let count = read_index_i32(reader)?;
+    let count = BinaryIo::read_i32_be(reader)?;
     if count < 0 {
         return Err(invalid("negative Hx byte array length"));
     }
@@ -536,31 +523,15 @@ fn read_index_bytes<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {
 
 // Reads index string.
 fn read_index_string<R: Read>(reader: &mut R) -> std::io::Result<String> {
-    let count = read_index_i32(reader)?;
+    let count = BinaryIo::read_i32_be(reader)?;
     if count < 0 {
         return Err(invalid("negative Hx string length"));
     }
     let mut chars = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        let mut b = [0u8; 2];
-        reader.read_exact(&mut b)?;
-        chars.push(u16::from_le_bytes(b));
+        chars.push(BinaryIo::read_u16_le(reader)?);
     }
     String::from_utf16(&chars).map_err(|_| invalid("invalid Hx UTF-16 string"))
-}
-
-// Reads index i32.
-fn read_index_i32<R: Read>(reader: &mut R) -> std::io::Result<i32> {
-    let mut b = [0u8; 4];
-    reader.read_exact(&mut b)?;
-    Ok(i32::from_be_bytes(b))
-}
-
-// Reads index i64.
-fn read_index_i64<R: Read>(reader: &mut R) -> std::io::Result<i64> {
-    let mut b = [0u8; 8];
-    reader.read_exact(&mut b)?;
-    Ok(i64::from_be_bytes(b))
 }
 
 // Formats bytes as uppercase hexadecimal text.

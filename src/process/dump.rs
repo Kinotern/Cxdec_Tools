@@ -1,10 +1,11 @@
 use super::common::{
     HxEntryCipher, archive_name, collect_xp3_paths, entry_archive_path, mount_archives,
-    prepare_output_dir,
+    prepare_output_dir, progress_bar, validate_scheme,
 };
+use super::exe::{detect_game_exe_resources, dump_exe_embedded_resources};
 use crate::crypto::hxv4_shellcode::CxEncryption;
-use crate::game::{GameScheme, find_game};
-use crate::pipeline::progress_bar;
+use crate::game::GameScheme;
+use crate::pipeline::{derive_bootstrap_keys_from_resources, log_bootstrap_keys};
 use crate::process;
 use crate::r#struct::xp3::{Xp3Archive, sanitize};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,6 @@ use tracing::info;
 pub struct DumpOptions {
     pub resource_dir: PathBuf,
     pub output: PathBuf,
-    pub game: String,
 }
 
 pub struct DumpSummary {
@@ -32,25 +32,33 @@ pub fn dump_archives(args: DumpOptions) -> Result<DumpSummary, Box<dyn std::erro
         .into());
     }
 
-    let scheme = find_game(&args.game)?
-        .ok_or_else(|| format!("unknown or ambiguous game name: {}", args.game))?;
     let xp3_paths = collect_xp3_paths(&args.resource_dir)?;
     if xp3_paths.is_empty() {
         return Err("no XP3 archives found".into());
     }
 
+    let exe_resources = detect_game_exe_resources(&args.resource_dir)?;
+    let bootstrap_keys = derive_bootstrap_keys_from_resources(
+        &exe_resources.resources.bootstrap,
+        &exe_resources.resources.startup_tjs,
+    )?;
+    log_bootstrap_keys(&bootstrap_keys);
+    let scheme = GameScheme::magalumina_from_bootstrap_keys(&bootstrap_keys);
+    validate_scheme(&scheme)?;
     prepare_output_dir(&args.output, &[&args.resource_dir])?;
-    let mut archives = mount_archives(&xp3_paths, scheme)?;
+    let exe_written =
+        dump_exe_embedded_resources(&args.output, &exe_resources.exe, &exe_resources.resources)?;
+    let mut archives = mount_archives(&xp3_paths, &scheme)?;
     let mut cx = CxEncryption::new(scheme.to_cx_scheme(), Some(&args.resource_dir))?;
 
     let mut summary = DumpSummary {
         archives: archives.len(),
         entries: archives.iter().map(|archive| archive.entries.len()).sum(),
-        written: 0,
+        written: exe_written,
     };
 
     for archive in &mut archives {
-        let written = dump_archive(archive, &args.output, scheme, &mut cx)?;
+        let written = dump_archive(archive, &args.output, &scheme, &mut cx)?;
         summary.written += written;
     }
 

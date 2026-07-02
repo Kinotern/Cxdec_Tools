@@ -1,5 +1,7 @@
 //! PackinOne PBD structure reader.
 
+pub use crate::io::Endian;
+use crate::io::BinaryReader;
 use std::fmt;
 
 #[derive(Debug, Clone)]
@@ -16,12 +18,6 @@ pub struct PbdHeader {
     pub seed: u32,
     pub crypt_mode: u16,
     pub inner_iv_len: u16,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Endian {
-    Little,
-    Big,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,11 +70,11 @@ impl Pbd {
         if reader.remaining() != 4 {
             return Err(PbdError::new(format!(
                 "unexpected VariantArchive parse position {}/{}",
-                reader.pos,
+                reader.position(),
                 plain.len()
             )));
         }
-        let trailer = reader.read_u32()?;
+        let trailer = reader.reader.read_u32(header.endian)?;
         Ok(Self {
             header,
             root,
@@ -179,37 +175,6 @@ impl PbdValue {
     }
 }
 
-impl Endian {
-    // Reads u16.
-    fn read_u16(self, data: &[u8]) -> u16 {
-        let bytes = [data[0], data[1]];
-        match self {
-            Self::Little => u16::from_le_bytes(bytes),
-            Self::Big => u16::from_be_bytes(bytes),
-        }
-    }
-
-    // Reads u32.
-    fn read_u32(self, data: &[u8]) -> u32 {
-        let bytes = [data[0], data[1], data[2], data[3]];
-        match self {
-            Self::Little => u32::from_le_bytes(bytes),
-            Self::Big => u32::from_be_bytes(bytes),
-        }
-    }
-
-    // Reads u64.
-    fn read_u64(self, data: &[u8]) -> u64 {
-        let bytes = [
-            data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
-        ];
-        match self {
-            Self::Little => u64::from_le_bytes(bytes),
-            Self::Big => u64::from_be_bytes(bytes),
-        }
-    }
-}
-
 impl PbdError {
     // Creates a new value for this type.
     fn new(message: impl Into<String>) -> Self {
@@ -228,65 +193,45 @@ impl fmt::Display for PbdError {
 
 impl std::error::Error for PbdError {}
 
+impl From<std::io::Error> for PbdError {
+    // Converts a binary reader error into this parser error.
+    fn from(value: std::io::Error) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
 struct VariantReader<'a> {
-    data: &'a [u8],
+    reader: BinaryReader<'a>,
     endian: Endian,
-    pos: usize,
 }
 
 impl<'a> VariantReader<'a> {
     // Creates a new value for this type.
     fn new(data: &'a [u8], endian: Endian) -> Self {
         Self {
-            data,
+            reader: BinaryReader::new(data),
             endian,
-            pos: 0,
         }
     }
 
     // Handles remaining behavior.
     fn remaining(&self) -> usize {
-        self.data.len().saturating_sub(self.pos)
+        self.reader.remaining()
+    }
+
+    // Handles position behavior.
+    fn position(&self) -> usize {
+        self.reader.position()
     }
 
     // Handles take behavior.
     fn take(&mut self, size: usize) -> Result<&'a [u8]> {
-        let end = self
-            .pos
-            .checked_add(size)
-            .ok_or_else(|| PbdError::new("VariantArchive read overflow"))?;
-        if end > self.data.len() {
-            return Err(PbdError::new(format!(
-                "VariantArchive read past end at {}, size {}",
-                self.pos, size
-            )));
-        }
-        let value = &self.data[self.pos..end];
-        self.pos = end;
-        Ok(value)
-    }
-
-    // Reads u32.
-    fn read_u32(&mut self) -> Result<u32> {
-        let endian = self.endian;
-        Ok(endian.read_u32(self.take(4)?))
-    }
-
-    // Reads i64.
-    fn read_i64(&mut self) -> Result<i64> {
-        let endian = self.endian;
-        Ok(endian.read_u64(self.take(8)?) as i64)
-    }
-
-    // Reads f64.
-    fn read_f64(&mut self) -> Result<f64> {
-        let endian = self.endian;
-        Ok(f64::from_bits(endian.read_u64(self.take(8)?)))
+        Ok(self.reader.read_bytes(size)?)
     }
 
     // Reads TJS string.
     fn read_tjs_string(&mut self) -> Result<String> {
-        let char_count = self.read_u32()? as usize;
+        let char_count = self.reader.read_u32(self.endian)? as usize;
         let bytes = self.take(
             char_count
                 .checked_mul(2)
@@ -294,20 +239,14 @@ impl<'a> VariantReader<'a> {
         )?;
         let words = bytes
             .chunks_exact(2)
-            .map(|chunk| {
-                let word = [chunk[0], chunk[1]];
-                match self.endian {
-                    Endian::Little => u16::from_le_bytes(word),
-                    Endian::Big => u16::from_be_bytes(word),
-                }
-            })
+            .map(|chunk| self.endian.read_u16(chunk))
             .collect::<Vec<_>>();
         Ok(String::from_utf16_lossy(&words))
     }
 
     // Reads variant.
     fn read_variant(&mut self) -> Result<PbdValue> {
-        let token_pos = self.pos;
+        let token_pos = self.position();
         let token = self.take(1)?[0];
         let _checker = self.take(1)?[0];
 
@@ -316,13 +255,21 @@ impl<'a> VariantReader<'a> {
             0x01 => Ok(PbdValue::ObjectNull),
             0x02 => self.read_tjs_string().map(PbdValue::String),
             0x03 => {
-                let size = self.read_u32()? as usize;
+                let size = self.reader.read_u32(self.endian)? as usize;
                 self.take(size).map(|bytes| PbdValue::Bytes(bytes.to_vec()))
             }
-            0x04 => self.read_i64().map(PbdValue::Integer),
-            0x05 => self.read_f64().map(PbdValue::Real),
+            0x04 => self
+                .reader
+                .read_u64(self.endian)
+                .map(|value| PbdValue::Integer(value as i64))
+                .map_err(PbdError::from),
+            0x05 => self
+                .reader
+                .read_u64(self.endian)
+                .map(|value| PbdValue::Real(f64::from_bits(value)))
+                .map_err(PbdError::from),
             0x81 => {
-                let count = self.read_u32()? as usize;
+                let count = self.reader.read_u32(self.endian)? as usize;
                 let mut items = Vec::with_capacity(count);
                 for _ in 0..count {
                     items.push(self.read_variant()?);
@@ -330,7 +277,7 @@ impl<'a> VariantReader<'a> {
                 Ok(PbdValue::Array(items))
             }
             0xC1 => {
-                let count = self.read_u32()? as usize;
+                let count = self.reader.read_u32(self.endian)? as usize;
                 let mut items = Vec::with_capacity(count);
                 for _ in 0..count {
                     let key = self.read_tjs_string()?;
@@ -520,10 +467,10 @@ fn packinone_keystream(
 
     let mut base_state = [0u32; 16];
     for index in 0..4 {
-        base_state[index] = le_u32(&CHACHA_CONST[index * 4..index * 4 + 4]);
+        base_state[index] = BinaryReader::u32_le(&CHACHA_CONST[index * 4..index * 4 + 4]);
     }
     for index in 0..8 {
-        base_state[index + 4] = !le_u32(&digest[index * 4..index * 4 + 4]);
+        base_state[index + 4] = !BinaryReader::u32_le(&digest[index * 4..index * 4 + 4]);
     }
     base_state[12] = MASK32;
     base_state[13] = MASK32;
@@ -544,7 +491,7 @@ fn packinone_keystream(
             let mut group = [0u8; 16];
             for index in 0..4 {
                 let word_offset = offset + index * 4;
-                let mut word = le_u32(&block[word_offset..word_offset + 4]);
+                let mut word = BinaryReader::u32_le(&block[word_offset..word_offset + 4]);
                 word ^= word.wrapping_shl(13);
                 word ^= word >> 17;
                 word ^= word.wrapping_shl(5);
@@ -615,13 +562,13 @@ fn packinone_xxh32(data: &[u8], seed: u32) -> u32 {
         let mut v4 = seed.wrapping_sub(PRIME32_1);
         let limit = data.len() - 16;
         while pos <= limit {
-            v1 = round_xxh32(v1, le_u32(&data[pos..pos + 4]));
+            v1 = round_xxh32(v1, BinaryReader::u32_le(&data[pos..pos + 4]));
             pos += 4;
-            v2 = round_xxh32(v2, le_u32(&data[pos..pos + 4]));
+            v2 = round_xxh32(v2, BinaryReader::u32_le(&data[pos..pos + 4]));
             pos += 4;
-            v3 = round_xxh32(v3, le_u32(&data[pos..pos + 4]));
+            v3 = round_xxh32(v3, BinaryReader::u32_le(&data[pos..pos + 4]));
             pos += 4;
-            v4 = round_xxh32(v4, le_u32(&data[pos..pos + 4]));
+            v4 = round_xxh32(v4, BinaryReader::u32_le(&data[pos..pos + 4]));
             pos += 4;
         }
         h = v1
@@ -636,7 +583,7 @@ fn packinone_xxh32(data: &[u8], seed: u32) -> u32 {
     h = h.wrapping_add(data.len() as u32);
     while pos + 4 <= data.len() {
         h = h
-            .wrapping_add(le_u32(&data[pos..pos + 4]).wrapping_mul(PRIME32_3))
+            .wrapping_add(BinaryReader::u32_le(&data[pos..pos + 4]).wrapping_mul(PRIME32_3))
             .rotate_left(17)
             .wrapping_mul(PRIME32_4);
         pos += 4;
@@ -696,7 +643,7 @@ fn keyed_blake2s_32(seed: u32, data: &[u8]) -> [u8; 32] {
 fn blake2s_compress(h: &mut [u32; 8], block: &[u8; 64], count: u64, last: bool) {
     let mut m = [0u32; 16];
     for index in 0..16 {
-        m[index] = le_u32(&block[index * 4..index * 4 + 4]);
+        m[index] = BinaryReader::u32_le(&block[index * 4..index * 4 + 4]);
     }
 
     let mut v = [0u32; 16];
@@ -734,11 +681,6 @@ fn blake2s_g(v: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, x: u32, 
     v[d] = (v[d] ^ v[a]).rotate_right(8);
     v[c] = v[c].wrapping_add(v[d]);
     v[b] = (v[b] ^ v[c]).rotate_right(7);
-}
-
-// Handles le u32 behavior.
-fn le_u32(data: &[u8]) -> u32 {
-    u32::from_le_bytes([data[0], data[1], data[2], data[3]])
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 //! Cxdec CompoundStorageMedia pathHash/fileHash helpers.
 
+use crate::io::{BinaryReader, BinaryWriter};
+
 pub const PATH_HASH_LEN: usize = 8;
 pub const FILE_HASH_LEN: usize = 32;
 
@@ -76,7 +78,7 @@ fn siphash24_empty_key(data: &[u8]) -> [u8; PATH_HASH_LEN] {
 
     let mut chunks = data.chunks_exact(8);
     for chunk in &mut chunks {
-        let m = u64::from_le_bytes(chunk.try_into().unwrap());
+        let m = BinaryReader::u64_le(chunk);
         v3 ^= m;
         sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
         sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
@@ -140,7 +142,7 @@ fn blake2s_256(data: &[u8]) -> [u8; FILE_HASH_LEN] {
 
     let mut out = [0u8; FILE_HASH_LEN];
     for (i, value) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        BinaryWriter::u32_le(*value, &mut out[i * 4..i * 4 + 4]);
     }
     out
 }
@@ -150,7 +152,7 @@ fn compress_blake2s(h: &mut [u32; 8], block: &[u8], counter: u64, final_block: b
     let mut m = [0u32; 16];
     for (i, slot) in m.iter_mut().enumerate() {
         let start = i * 4;
-        *slot = u32::from_le_bytes(block[start..start + 4].try_into().unwrap());
+        *slot = BinaryReader::u32_le(&block[start..start + 4]);
     }
 
     let mut v = [0u32; 16];

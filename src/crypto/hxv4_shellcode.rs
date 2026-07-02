@@ -1,5 +1,6 @@
 //! KiriKiri HxV4 shellcode-style key derivation.
 
+use crate::io::BinaryReader;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -755,7 +756,7 @@ pub fn read_control_block_from_tpm(path: &Path) -> Result<Vec<u32>, CxError> {
                 .ok_or(CxError::InvalidScheme("truncated CX control block"))?;
             let mut out = Vec::with_capacity(CONTROL_BLOCK_WORDS);
             for chunk in bytes.chunks_exact(4) {
-                out.push(!u32::from_le_bytes(chunk.try_into().unwrap()));
+                out.push(!BinaryReader::u32_le(chunk));
             }
             return Ok(out);
         }
