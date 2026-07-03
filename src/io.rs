@@ -116,7 +116,9 @@ impl<'a> BinaryReader<'a> {
     // Creates a reader over a byte slice at a fixed position.
     pub(crate) fn new_at(data: &'a [u8], pos: usize) -> std::io::Result<Self> {
         if pos > data.len() {
-            return Err(BinaryIo::invalid_input(format!("offset out of range: 0x{pos:X}")));
+            return Err(BinaryIo::invalid_input(format!(
+                "offset out of range: 0x{pos:X}"
+            )));
         }
         Ok(Self { data, pos })
     }
@@ -134,7 +136,9 @@ impl<'a> BinaryReader<'a> {
     // Sets the current byte position.
     pub(crate) fn set_position(&mut self, pos: usize) -> std::io::Result<()> {
         if pos > self.data.len() {
-            return Err(BinaryIo::unexpected_eof(format!("seek past end at 0x{pos:X}")));
+            return Err(BinaryIo::unexpected_eof(format!(
+                "seek past end at 0x{pos:X}"
+            )));
         }
         self.pos = pos;
         Ok(())
@@ -285,19 +289,28 @@ impl BinaryIo {
     }
 
     // Reads a little-endian u32 from a seekable reader at a fixed offset.
-    pub(crate) fn read_u32_le_at<R: Read + Seek>(reader: &mut R, offset: u64) -> std::io::Result<u32> {
+    pub(crate) fn read_u32_le_at<R: Read + Seek>(
+        reader: &mut R,
+        offset: u64,
+    ) -> std::io::Result<u32> {
         reader.seek(SeekFrom::Start(offset))?;
         Self::read_u32_le(reader)
     }
 
     // Reads a little-endian i64 from a seekable reader at a fixed offset.
-    pub(crate) fn read_i64_le_at<R: Read + Seek>(reader: &mut R, offset: u64) -> std::io::Result<i64> {
+    pub(crate) fn read_i64_le_at<R: Read + Seek>(
+        reader: &mut R,
+        offset: u64,
+    ) -> std::io::Result<i64> {
         reader.seek(SeekFrom::Start(offset))?;
         Self::read_i64_le(reader)
     }
 
     // Reads UTF-16LE units from a reader.
-    pub(crate) fn read_utf16_units_le<R: Read>(reader: &mut R, len: usize) -> std::io::Result<Vec<u16>> {
+    pub(crate) fn read_utf16_units_le<R: Read>(
+        reader: &mut R,
+        len: usize,
+    ) -> std::io::Result<Vec<u16>> {
         let mut chars = Vec::with_capacity(len);
         for _ in 0..len {
             chars.push(Self::read_u16_le(reader)?);

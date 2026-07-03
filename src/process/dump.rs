@@ -1,10 +1,9 @@
 use super::common::{
-    HxEntryCipher, archive_name, collect_xp3_paths, entry_archive_path, mount_archives,
+    GameScheme, HxEntryCipher, archive_name, collect_xp3_paths, entry_archive_path, mount_archives,
     prepare_output_dir, progress_bar, validate_scheme,
 };
 use super::exe::{detect_game_exe_resources, dump_exe_embedded_resources};
 use crate::crypto::hxv4_shellcode::CxEncryption;
-use crate::game::GameScheme;
 use crate::pipeline::{derive_bootstrap_keys_from_resources, log_bootstrap_keys};
 use crate::process;
 use crate::r#struct::xp3::{Xp3Archive, sanitize};
@@ -43,7 +42,7 @@ pub fn dump_archives(args: DumpOptions) -> Result<DumpSummary, Box<dyn std::erro
         &exe_resources.resources.startup_tjs,
     )?;
     log_bootstrap_keys(&bootstrap_keys);
-    let scheme = GameScheme::magalumina_from_bootstrap_keys(&bootstrap_keys);
+    let scheme = GameScheme::from_bootstrap_keys(&bootstrap_keys);
     validate_scheme(&scheme)?;
     prepare_output_dir(&args.output, &[&args.resource_dir])?;
     let exe_written =

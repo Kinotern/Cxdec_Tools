@@ -1,7 +1,7 @@
 //! PackinOne PBD structure reader.
 
-pub use crate::io::Endian;
 use crate::io::BinaryReader;
+pub use crate::io::Endian;
 use std::fmt;
 
 #[derive(Debug, Clone)]

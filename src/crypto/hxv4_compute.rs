@@ -296,7 +296,7 @@ pub fn read_hx_index(
 
     let mut decoder = ZlibDecoder::new(&decrypted[4..]);
     let mut index = Vec::new();
-    decoder.read_to_end(&mut index).unwrap();
+    decoder.read_to_end(&mut index)?;
 
     let mut cursor = std::io::Cursor::new(index.as_slice());
     let root = read_index_object(&mut cursor)?;

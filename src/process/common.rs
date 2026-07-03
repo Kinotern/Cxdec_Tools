@@ -1,8 +1,8 @@
+use crate::crypto::bootstrap_key::BootstrapDerivedKeys;
 use crate::crypto::cx_hash::{file_hash, path_hash};
 use crate::crypto::hxv4_compute::HxFilter;
 use crate::crypto::hxv4_shellcode::CxEncryption;
 use crate::format::FileType;
-use crate::game::{CryptVariant, GameScheme};
 use crate::process;
 use crate::r#struct::xp3::{Xp3Archive, Xp3Cipher, Xp3Entry, sanitize};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -55,6 +55,97 @@ pub struct NameHashStats {
     pub strings: usize,
     pub dir_hashes: usize,
     pub file_hashes: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct GameScheme {
+    pub title: String,
+    pub mask: u32,
+    pub offset: u32,
+    pub prolog_order: [u8; 3],
+    pub odd_branch_order: [u8; 6],
+    pub even_branch_order: [u8; 8],
+    pub control_block: Vec<u32>,
+    pub hx_filter_key: u64,
+    pub hx_random_type: i32,
+    pub hx_derived_index_keys: HxDerivedIndexKeys,
+}
+
+#[derive(Debug, Clone)]
+pub struct HxIndexKey {
+    pub key1: Vec<u8>,
+    pub key2: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HxDerivedIndexKeys {
+    pub default: HxIndexKey,
+    pub alternate: HxIndexKey,
+}
+
+impl GameScheme {
+    // Creates the runtime HxCrypt scheme from statically derived bootstrap keys.
+    pub fn from_bootstrap_keys(keys: &BootstrapDerivedKeys) -> Self {
+        Self {
+            title: "Cxdec HxCrypt".to_owned(),
+            mask: keys.params.mask,
+            offset: keys.params.offset,
+            prolog_order: keys.params.prolog_order,
+            odd_branch_order: keys.params.odd_branch_order,
+            even_branch_order: keys.params.even_branch_order,
+            control_block: keys.control_block.clone(),
+            hx_filter_key: keys.hx_filter_key,
+            hx_random_type: keys.params.hx_random_type,
+            hx_derived_index_keys: HxDerivedIndexKeys {
+                default: HxIndexKey {
+                    key1: keys.hx_table_keys.default_key1.to_vec(),
+                    key2: keys.hx_table_keys.default_key2.to_vec(),
+                },
+                alternate: HxIndexKey {
+                    key1: keys.hx_table_keys.alternate_key1.to_vec(),
+                    key2: keys.hx_table_keys.alternate_key2.to_vec(),
+                },
+            },
+        }
+    }
+
+    // Converts this value to CX shellcode scheme data.
+    pub fn to_cx_scheme(&self) -> crate::crypto::hxv4_shellcode::CxScheme {
+        crate::crypto::hxv4_shellcode::CxScheme {
+            mask: self.mask,
+            offset: self.offset,
+            prolog_order: self.prolog_order,
+            odd_branch_order: self.odd_branch_order,
+            even_branch_order: self.even_branch_order,
+            control_block: Some(self.control_block.clone()),
+            tpm_file_name: None,
+            nana_random_seed: None,
+            hx_random_type: Some(self.hx_random_type),
+        }
+    }
+
+    // Converts this value to XP3 HX index options.
+    pub fn to_xp3_hx_options(
+        &self,
+        _archive_dir: Option<&Path>,
+    ) -> crate::r#struct::xp3::Xp3HxOptions {
+        crate::r#struct::xp3::Xp3HxOptions {
+            index_key1: None,
+            index_key2: None,
+            index_key_dict: HashMap::new(),
+            derived_index_keys: Some(crate::r#struct::xp3::Xp3HxDerivedIndexKeys {
+                default: crate::r#struct::xp3::Xp3HxIndexKey {
+                    key1: self.hx_derived_index_keys.default.key1.clone(),
+                    key2: self.hx_derived_index_keys.default.key2.clone(),
+                },
+                alternate: crate::r#struct::xp3::Xp3HxIndexKey {
+                    key1: self.hx_derived_index_keys.alternate.key1.clone(),
+                    key2: self.hx_derived_index_keys.alternate.key2.clone(),
+                },
+            }),
+            names_file: None,
+        }
+    }
 }
 
 impl NameHashStats {
@@ -118,8 +209,12 @@ impl<'a> RecoveryContext<'a> {
 
 // Validates scheme.
 pub fn validate_scheme(scheme: &GameScheme) -> Result<(), Box<dyn std::error::Error>> {
-    if scheme.variant != CryptVariant::HxCrypt || !scheme.is_supported_by_cx_decoder() {
-        return Err(format!("{} is not a supported HxCrypt game", scheme.title).into());
+    if scheme.hx_derived_index_keys.default.key1.is_empty()
+        || scheme.hx_derived_index_keys.default.key2.is_empty()
+        || scheme.hx_derived_index_keys.alternate.key1.is_empty()
+        || scheme.hx_derived_index_keys.alternate.key2.is_empty()
+    {
+        return Err(format!("{} has incomplete HxCrypt key material", scheme.title).into());
     }
     Ok(())
 }
@@ -906,20 +1001,17 @@ impl Xp3Cipher for HxEntryCipher<'_> {
         offset: u64,
         data: &mut [u8],
     ) -> std::io::Result<()> {
-        let filter_key = self
-            .scheme
-            .hx_filter_key
-            .ok_or_else(|| invalid("missing Hx filter key"))?;
         let hx_info = entry
             .hx_info
             .as_ref()
             .ok_or_else(|| invalid("missing Hx entry info"))?;
-        let filter = HxFilter::from_entry_info(self.inner, filter_key, hx_info).map_err(|e| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("Hx filter key derivation failed: {e}"),
-            )
-        })?;
+        let filter = HxFilter::from_entry_info(self.inner, self.scheme.hx_filter_key, hx_info)
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Hx filter key derivation failed: {e}"),
+                )
+            })?;
         filter.decrypt(offset, data);
         Ok(())
     }

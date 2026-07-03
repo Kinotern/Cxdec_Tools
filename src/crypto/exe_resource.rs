@@ -18,6 +18,10 @@ const STARTUP_BASE_STORAGE_PREFIX: &str = "bres://./";
 const STARTUP_BASE_STORAGE_SUFFIX: &str = "/";
 const BOOTSTRAP_PARAMS_TAG: &[u8] = b"PARAMS\0";
 const BOOTSTRAP_PARAMS_MIN_LEN: usize = 0x16;
+const XOPT_ARCHIVE_UNIQUE_KEY_MARKER: &[u8] = &[
+    0x2d, 0x00, 0x2d, 0x00, 0x78, 0x00, 0x6f, 0x00, 0x70, 0x00, 0x74, 0x00, 0x2d, 0x00, 0x2d, 0x00,
+    0x6e, 0x00, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
 const OBFUSCATED_CHACHA_CONSTANT: [u8; 16] = [
     0x9a, 0x87, 0x8f, 0x9e, 0x91, 0x9b, 0xdf, 0xcc, 0xcd, 0xd2, 0x9d, 0x86, 0x8b, 0x9a, 0xdf, 0x94,
 ];
@@ -157,6 +161,84 @@ pub fn bootstrap_params_from_pe(
     Err("bootstrap PARAMS blob not found".into())
 }
 
+// Finds and returns a validated bootstrap key/value item payload.
+pub fn bootstrap_item_from_pe(
+    data: &[u8],
+    name: &str,
+    validate: fn(&[u8]) -> bool,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let tag = format!("{name}\0");
+    let tag = tag.as_bytes();
+    let mut search_start = 0usize;
+    while let Some(relative) = data[search_start..]
+        .windows(tag.len())
+        .position(|window| window == tag)
+    {
+        let item_start = search_start + relative;
+        let len_offset = item_start + tag.len();
+        if len_offset + 2 > data.len() {
+            break;
+        }
+        let payload_len = BinaryReader::u16_le_at(data, len_offset) as usize;
+        let payload_start = len_offset + 2;
+        let Some(payload_end) = payload_start.checked_add(payload_len) else {
+            break;
+        };
+        if payload_end <= data.len() {
+            let payload = &data[payload_start..payload_end];
+            if validate(payload) {
+                return Ok(payload.to_vec());
+            }
+        }
+        search_start = item_start + 1;
+    }
+    Err(format!("bootstrap {name} blob not found").into())
+}
+
+// Extracts the archiveUniqueKey seed from a decrypted BOOTSTRAP PE image.
+pub fn archive_unique_key_from_bootstrap_pe(
+    data: &[u8],
+) -> Result<[u8; 8], Box<dyn std::error::Error>> {
+    if let Some(key) = extract_xopt_archive_unique_key(data) {
+        return Ok(key);
+    }
+
+    let mut matches = Vec::new();
+    let mut pos = 0usize;
+    while pos + 0x50 <= data.len() {
+        if data[pos] == 0xc7
+            && data[pos + 1] == 0x45
+            && data[pos + 7] == 0xc7
+            && data[pos + 8] == 0x45
+            && data[pos + 14..pos + 17] == [0x0f, 0x45, 0xf0]
+        {
+            let stack_slot_1 = data[pos + 2];
+            let stack_slot_2 = data[pos + 9];
+            if stack_slot_2 == stack_slot_1.wrapping_add(4)
+                && has_archive_unique_kdf_use(&data[pos + 17..pos + 0x50])
+            {
+                let mut key = [0u8; 8];
+                key[..4].copy_from_slice(&data[pos + 3..pos + 7]);
+                key[4..].copy_from_slice(&data[pos + 10..pos + 14]);
+                matches.push((pos, key));
+            }
+        }
+        pos += 1;
+    }
+
+    matches.sort_by_key(|(offset, key)| (*offset, *key));
+    matches.dedup_by_key(|(_, key)| *key);
+    match matches.as_slice() {
+        [(_, key)] => Ok(*key),
+        [] => Err("bootstrap archiveUniqueKey default immediate not found".into()),
+        _ => Err(format!(
+            "bootstrap archiveUniqueKey default immediate is ambiguous: {} candidates",
+            matches.len()
+        )
+        .into()),
+    }
+}
+
 // Parses a Cxdec bootstrap PARAMS payload.
 pub fn parse_bootstrap_params(data: &[u8]) -> Result<BootstrapParams, Box<dyn std::error::Error>> {
     if data.len() < BOOTSTRAP_PARAMS_MIN_LEN {
@@ -180,6 +262,32 @@ pub fn parse_bootstrap_params(data: &[u8]) -> Result<BootstrapParams, Box<dyn st
         even_branch_order: decode_order(&data[0..8], [0, 2, 3, 1, 5, 6, 7, 4])?,
         hx_random_type: (flags >> 7) as i32,
     })
+}
+
+// Returns whether the payload looks like Cxdec PARAMS.
+pub fn is_params_payload(data: &[u8]) -> bool {
+    parse_bootstrap_params(data).is_ok()
+}
+
+// Returns whether the payload looks like the Cxdec warning string.
+pub fn is_warning_payload(data: &[u8]) -> bool {
+    !data.is_empty()
+        && data.is_ascii()
+        && std::str::from_utf8(data)
+            .is_ok_and(|value| value.starts_with("Warning!") && value.contains("author"))
+}
+
+// Returns whether the payload looks like a UTF-16LE unique key string.
+pub fn is_unique_payload(data: &[u8]) -> bool {
+    data.len() >= 2
+        && data.len().is_multiple_of(2)
+        && String::from_utf16(
+            &data
+                .chunks_exact(2)
+                .map(BinaryReader::u16_le)
+                .collect::<Vec<_>>(),
+        )
+        .is_ok_and(|value| value.starts_with('{') && value.ends_with('}'))
 }
 
 // Derives path key material.
@@ -242,6 +350,35 @@ fn find_bootstrap_params(
         search_start = item_start + 1;
     }
     Ok(None)
+}
+
+// Extracts the --xopt archiveUniqueKey fallback stored in .rdata.
+fn extract_xopt_archive_unique_key(data: &[u8]) -> Option<[u8; 8]> {
+    let marker_offset = data
+        .windows(XOPT_ARCHIVE_UNIQUE_KEY_MARKER.len())
+        .position(|bytes| bytes == XOPT_ARCHIVE_UNIQUE_KEY_MARKER)?;
+    let key_offset = marker_offset + XOPT_ARCHIVE_UNIQUE_KEY_MARKER.len();
+    if key_offset + 8 > data.len() {
+        return None;
+    }
+
+    let mut key = [0u8; 8];
+    key.copy_from_slice(&data[key_offset..key_offset + 8]);
+    if key.iter().all(|&byte| byte == 0) {
+        return None;
+    }
+    Some(key)
+}
+
+// Returns whether nearby code uses the selected archiveUniqueKey pointer for deriveKeyBlock.
+fn has_archive_unique_kdf_use(window: &[u8]) -> bool {
+    let Some(push_seed) = window.windows(2).position(|bytes| bytes == [0xff, 0x36]) else {
+        return false;
+    };
+    let tail = &window[push_seed + 2..];
+    tail.windows(2).any(|bytes| bytes == [0x6a, 0x08])
+        && tail.contains(&0x56)
+        && tail.contains(&0xe8)
 }
 
 // Decodes a packed Cxdec permutation into the Rust opcode order.
@@ -329,5 +466,18 @@ mod tests {
         ]);
         let params = find_bootstrap_params(&data).unwrap().unwrap();
         assert_eq!(params.hx_random_type, 1);
+    }
+
+    #[test]
+    fn extracts_xopt_archive_unique_key_fallback() {
+        let mut data = b"prefix".to_vec();
+        data.extend_from_slice(XOPT_ARCHIVE_UNIQUE_KEY_MARKER);
+        data.extend_from_slice(&[0xbf, 0x22, 0x36, 0x8a, 0x48, 0x21, 0x02, 0x06]);
+        data.extend_from_slice(b"suffix");
+
+        assert_eq!(
+            extract_xopt_archive_unique_key(&data).unwrap(),
+            [0xbf, 0x22, 0x36, 0x8a, 0x48, 0x21, 0x02, 0x06]
+        );
     }
 }

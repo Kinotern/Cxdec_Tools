@@ -2,7 +2,6 @@
 
 pub mod crypto;
 pub mod format;
-pub mod game;
 pub mod io;
 pub mod pipeline;
 pub mod process;

@@ -3,12 +3,14 @@
 use crate::crypto::bootstrap_key::{
     BootstrapDerivedKeys, BootstrapStaticData, derive_bootstrap_keys_from_input,
 };
+use crate::crypto::exe_resource::{
+    archive_unique_key_from_bootstrap_pe, bootstrap_item_from_pe, is_params_payload,
+    is_unique_payload, is_warning_payload,
+};
 use crate::crypto::hxv4_shellcode::CxEncryption;
-use crate::game::GameScheme;
-use crate::io::BinaryReader;
 use crate::process::common::{
-    RecoveryContext, collect_xp3_paths, log_name_stage_summary, mount_archives, prepare_output_dir,
-    recover_remaining_entries, register_name_hints_parallel, validate_scheme,
+    GameScheme, RecoveryContext, collect_xp3_paths, log_name_stage_summary, mount_archives,
+    prepare_output_dir, recover_remaining_entries, register_name_hints_parallel, validate_scheme,
 };
 use crate::process::exe::{detect_game_exe_resources, dump_exe_embedded_resources};
 use crate::process::{pbd, scn, tjs, tlg};
@@ -41,7 +43,7 @@ pub fn run_recover(args: RecoveryOptions) -> Result<(), Box<dyn std::error::Erro
         &exe_resources.resources.startup_tjs,
     )?;
     log_bootstrap_keys(&bootstrap_keys);
-    let scheme = GameScheme::magalumina_from_bootstrap_keys(&bootstrap_keys);
+    let scheme = GameScheme::from_bootstrap_keys(&bootstrap_keys);
     validate_scheme(&scheme)?;
     let xp3_paths = collect_xp3_paths(&args.input_dir)?;
     if xp3_paths.is_empty() {
@@ -136,15 +138,11 @@ pub fn log_bootstrap_keys(keys: &BootstrapDerivedKeys) {
 fn bootstrap_static_data_from_pe(
     data: &[u8],
 ) -> Result<BootstrapStaticData, Box<dyn std::error::Error>> {
-    let params_payload = required_bootstrap_item(data, "PARAMS", is_params_payload)?;
+    let params_payload = bootstrap_item_from_pe(data, "PARAMS", is_params_payload)?;
     let params = crate::crypto::exe_resource::parse_bootstrap_params(&params_payload)?;
-    let warning = String::from_utf8(required_bootstrap_item(
-        data,
-        "WARNING",
-        is_warning_payload,
-    )?)?;
-    let unique_utf16le = required_bootstrap_item(data, "UNIQUE", is_unique_payload)?;
-    let archive_unique_key = extract_archive_unique_key(data)?;
+    let warning = String::from_utf8(bootstrap_item_from_pe(data, "WARNING", is_warning_payload)?)?;
+    let unique_utf16le = bootstrap_item_from_pe(data, "UNIQUE", is_unique_payload)?;
+    let archive_unique_key = archive_unique_key_from_bootstrap_pe(data)?;
     Ok(BootstrapStaticData {
         params_payload,
         params,
@@ -259,115 +257,6 @@ fn call_first_string_arg(instr: &Instruction, regs: &[Option<ConstValue>]) -> Op
         Some(ConstValue::String(value)) => Some(value.clone()),
         _ => None,
     }
-}
-
-// Finds and returns a validated bootstrap key/value item payload.
-fn required_bootstrap_item(
-    data: &[u8],
-    name: &str,
-    validate: fn(&[u8]) -> bool,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let tag = format!("{name}\0");
-    let tag = tag.as_bytes();
-    let mut search_start = 0usize;
-    while let Some(relative) = data[search_start..]
-        .windows(tag.len())
-        .position(|window| window == tag)
-    {
-        let item_start = search_start + relative;
-        let len_offset = item_start + tag.len();
-        if len_offset + 2 > data.len() {
-            break;
-        }
-        let payload_len = BinaryReader::u16_le_at(data, len_offset) as usize;
-        let payload_start = len_offset + 2;
-        let Some(payload_end) = payload_start.checked_add(payload_len) else {
-            break;
-        };
-        if payload_end <= data.len() {
-            let payload = &data[payload_start..payload_end];
-            if validate(payload) {
-                return Ok(payload.to_vec());
-            }
-        }
-        search_start = item_start + 1;
-    }
-    Err(format!("bootstrap {name} blob not found").into())
-}
-
-// Extracts the default archiveUniqueKey immediate from the BOOTSTRAP PE code.
-fn extract_archive_unique_key(data: &[u8]) -> Result<[u8; 8], Box<dyn std::error::Error>> {
-    let mut matches = Vec::new();
-    let mut pos = 0usize;
-    while pos + 0x50 <= data.len() {
-        if data[pos] == 0xc7
-            && data[pos + 1] == 0x45
-            && data[pos + 7] == 0xc7
-            && data[pos + 8] == 0x45
-            && data[pos + 14..pos + 17] == [0x0f, 0x45, 0xf0]
-        {
-            let stack_slot_1 = data[pos + 2];
-            let stack_slot_2 = data[pos + 9];
-            if stack_slot_2 == stack_slot_1.wrapping_add(4)
-                && has_archive_unique_kdf_use(&data[pos + 17..pos + 0x50])
-            {
-                let mut key = [0u8; 8];
-                key[..4].copy_from_slice(&data[pos + 3..pos + 7]);
-                key[4..].copy_from_slice(&data[pos + 10..pos + 14]);
-                matches.push((pos, key));
-            }
-        }
-        pos += 1;
-    }
-
-    matches.sort_by_key(|(offset, key)| (*offset, *key));
-    matches.dedup_by_key(|(_, key)| *key);
-    match matches.as_slice() {
-        [(_, key)] => Ok(*key),
-        [] => Err("bootstrap archiveUniqueKey default immediate not found".into()),
-        _ => Err(format!(
-            "bootstrap archiveUniqueKey default immediate is ambiguous: {} candidates",
-            matches.len()
-        )
-        .into()),
-    }
-}
-
-// Returns whether nearby code uses the selected archiveUniqueKey pointer for deriveKeyBlock.
-fn has_archive_unique_kdf_use(window: &[u8]) -> bool {
-    let Some(push_seed) = window.windows(2).position(|bytes| bytes == [0xff, 0x36]) else {
-        return false;
-    };
-    let tail = &window[push_seed + 2..];
-    tail.windows(2).any(|bytes| bytes == [0x6a, 0x08])
-        && tail.contains(&0x56)
-        && tail.contains(&0xe8)
-}
-
-// Returns whether the payload looks like Cxdec PARAMS.
-fn is_params_payload(data: &[u8]) -> bool {
-    crate::crypto::exe_resource::parse_bootstrap_params(data).is_ok()
-}
-
-// Returns whether the payload looks like the Cxdec warning string.
-fn is_warning_payload(data: &[u8]) -> bool {
-    !data.is_empty()
-        && data.is_ascii()
-        && std::str::from_utf8(data)
-            .is_ok_and(|value| value.starts_with("Warning!") && value.contains("author"))
-}
-
-// Returns whether the payload looks like a UTF-16LE unique key string.
-fn is_unique_payload(data: &[u8]) -> bool {
-    data.len() >= 2
-        && data.len().is_multiple_of(2)
-        && String::from_utf16(
-            &data
-                .chunks_exact(2)
-                .map(BinaryReader::u16_le)
-                .collect::<Vec<_>>(),
-        )
-        .is_ok_and(|value| value.starts_with('{') && value.ends_with('}'))
 }
 
 #[cfg(test)]
